@@ -65,6 +65,7 @@ import { renderSecurite } from './agent-securite';
 import { escapeHtml } from '../utils/html';
 import { humanError } from '../api/net';
 import { icon } from '../ui/icons';
+import { MESSAGERIES_PUBLIQUES } from '../shared/domaines-publics';
 
 type EtatAvecBrouillon = InboxMessageState;
 
@@ -98,11 +99,8 @@ const PILE_CLASSES: Record<AgentPile, string> = {
 
 const URGENCE_LABELS = ['', 'Urgence faible', 'Urgence moyenne', 'Urgence haute'];
 
-/** Domaines de messagerie grand public : jamais rattachés à un client par le domaine. */
-const GENERIC_DOMAINS = new Set([
-  'gmail.com', 'outlook.com', 'hotmail.com', 'hotmail.fr', 'live.com', 'yahoo.com', 'yahoo.fr',
-  'icloud.com', 'me.com', 'pt.lu', 'gmx.de', 'gmx.net', 'web.de', 'orange.fr', 'free.fr',
-]);
+/** Domaines de messagerie grand public : jamais rattachés à un client par le domaine (source unique d'ATLAS, copie générée ../shared/domaines-publics.ts). */
+const GENERIC_DOMAINS: Set<string> = MESSAGERIES_PUBLIQUES;
 
 /** Statuts de projet considérés comme clos (pour « N projets en cours »). */
 const CLOSED_STATUS = /termin|factur|annul|archiv|perdu|refus|clos/i;

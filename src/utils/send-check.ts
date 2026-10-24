@@ -34,6 +34,7 @@
  * quand même » (decisionEnvoi, 08/10/2026). Rien n'est jamais envoyé ni modifié.
  */
 import { indexHtmlQuote, indexQuotedReply, stripSignature } from '../shared/email-body-clean';
+import { MESSAGERIES_PUBLIQUES } from '../shared/domaines-publics';
 
 export type SendCheckGravite = 'bloquant' | 'avertissement';
 
@@ -286,11 +287,11 @@ export function checkPieceJointe(ownText: string, piecesJointes: number | null |
 
 // ── Destinataires ────────────────────────────────────────────────────────────
 
-/** Domaines de messagerie grand public : jamais rattachés à une société par le domaine. */
-export const GENERIC_DOMAINS = new Set([
-  'gmail.com', 'googlemail.com', 'outlook.com', 'hotmail.com', 'hotmail.fr', 'live.com', 'live.fr', 'msn.com',
-  'yahoo.com', 'yahoo.fr', 'icloud.com', 'me.com', 'pt.lu', 'gmx.de', 'gmx.net', 'web.de', 'orange.fr', 'free.fr',
-]);
+/**
+ * Domaines de messagerie grand public : jamais rattachés à une société par le domaine. Source unique d'ATLAS
+ * (src/utils/domaines-publics.ts, copie générée ../shared/domaines-publics.ts) : familles gmail.*, hotmail.*… et sous-domaines.
+ */
+export const GENERIC_DOMAINS: Set<string> = MESSAGERIES_PUBLIQUES;
 
 const INTERNAL_DOMAIN = 'vibes.lu';
 
