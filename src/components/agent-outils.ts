@@ -23,6 +23,8 @@
  * Erreurs : toujours affichées (message court dans le bloc), jamais avalées.
  */
 
+import { contactDuMailLu } from '../api/repondre';
+import { brancherBoutonRegistre } from './bouton-registre';
 import {
   fetchActions, executerAction, ecarterSuggestion, annulerAction, mettrePlusTard, retirerPlusTard, demanderRelance,
   annulerRelance, poserQuestion, fetchResumeFil, fetchRattrapage,
@@ -844,6 +846,7 @@ export function renderModeles(host: HTMLElement, ctx: CtxModeles): void {
         res.innerHTML = `
           ${r.objet ? `<div class="agent-muted">Objet : <strong>${escapeHtml(r.objet)}</strong></div>` : ''}
           ${zoneTexteHtml('agent-modele-texte', r.corps, 10)}
+          <div data-registre></div>
           ${r.manquantes.length ? `<ul class="agent-avertissements"><li>À compléter à la main : ${r.manquantes.map(v => escapeHtml(v)).join(', ')}</li></ul>` : ''}
           <div class="agent-muted">Sans signature : Exclaimer l'ajoute à l'envoi.</div>
           <div class="agent-rappel-btns">
@@ -851,12 +854,23 @@ export function renderModeles(host: HTMLElement, ctx: CtxModeles): void {
             ${ctx.inserer ? '<button type="button" class="btn btn-primary agent-btn" data-inserer>Insérer dans le mail</button>' : ''}
             ${ctx.repondre ? '<button type="button" class="btn btn-primary agent-btn" data-repondre>Répondre avec ce texte</button>' : ''}
           </div>`;
-        bindCopier(res, '[data-copier]', '#agent-modele-texte', () => r.corps, ctx.onInfo);
+        // Tu / vous en un clic : le texte réécrit est celui qui est copié, inséré ou repris dans la réponse.
+        let corps = r.corps;
+        const zoneModele = res.querySelector<HTMLTextAreaElement>('#agent-modele-texte');
+        const basculeModele = brancherBoutonRegistre(res.querySelector<HTMLElement>('[data-registre]')!, {
+          format: 'texte', lire: () => corps,
+          ecrire: (t) => { corps = t; if (zoneModele) zoneModele.value = t; },
+        });
+        bindCopier(res, '[data-copier]', '#agent-modele-texte', () => corps, ctx.onInfo);
         res.querySelector<HTMLButtonElement>('[data-inserer]')?.addEventListener('click', async () => {
-          const ok = await ctx.inserer!(r.corps, r.objet).catch(() => false);
+          const ok = await ctx.inserer!(corps, r.objet).catch(() => false);
           ctx.onInfo?.(ok ? 'Modèle inséré dans le mail' : 'Insertion impossible : copie le texte', ok ? 'success' : 'error');
         });
-        res.querySelector<HTMLButtonElement>('[data-repondre]')?.addEventListener('click', () => ctx.repondre!(r.corps));
+        res.querySelector<HTMLButtonElement>('[data-repondre]')?.addEventListener('click', () => {
+          ctx.repondre!(corps);
+          const contact = contactDuMailLu();
+          if (contact) basculeModele.memoriser(contact);
+        });
       } catch (e) {
         if (!host.isConnected) return;
         res.innerHTML = erreurHtml('Modèle impossible à remplir', e);

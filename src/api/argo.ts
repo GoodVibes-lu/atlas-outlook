@@ -63,12 +63,12 @@ export async function analyzeEmailForProjet(
 // ── Analyze received email for response tone ──
 
 export async function analyzeReceivedEmail(
-  subject: string, body: string, senderName: string
+  subject: string, body: string, senderName: string, contact?: { contactEmail: string; contactNom: string; nbAutres?: number },
 ): Promise<{ sentiment: string; urgence: string; tonUtilise: string; suggestions: string[] }> {
   const fallback = { sentiment: 'neutre', urgence: 'normal', tonUtilise: 'professionnel', suggestions: [] as string[] };
   try {
     const r = await callAtlasWorker<{ analysis?: typeof fallback }>('ai/tone', {
-      subject, body: (body || '').slice(0, 800), senderName,
+      subject, body: (body || '').slice(0, 800), senderName, ...(contact || {}),
     });
     return r.analysis || fallback;
   } catch {
@@ -95,12 +95,22 @@ export interface QuickReplySuggestion {
   body: string;
 }
 
+/** Pour qui on répond : le worker décide du tu / vous avec cette adresse (profil, puis mails envoyés). */
+export interface CibleReponse {
+  contactEmail: string;
+  contactNom?: string;
+  /** Autres personnes qui recevront la réponse. */
+  nbAutres?: number;
+  /** Registre choisi d'un clic pendant cette réponse : il prime sur la décision. */
+  registreChoisi?: 'tu' | 'vous' | null;
+}
+
 export async function generateQuickReplies(
-  subject: string, body: string, senderName: string, profile: ArgoProfile | null, userName: string
+  subject: string, body: string, senderName: string, profile: ArgoProfile | null, userName: string, cible?: CibleReponse,
 ): Promise<QuickReplySuggestion[]> {
   try {
     const r = await callAtlasWorker<{ replies?: QuickReplySuggestion[] }>('ai/quick-replies', {
-      subject, body: (body || '').slice(0, 800), senderName, profile, userName,
+      subject, body: (body || '').slice(0, 800), senderName, profile, userName, ...cible,
     });
     return Array.isArray(r.replies) ? r.replies.slice(0, 3) : [];
   } catch { return []; }
@@ -110,89 +120,88 @@ export async function generateQuickReplies(
 
 export async function generateFreeReply(
   subject: string, body: string, senderName: string,
-  instruction: string, profile: ArgoProfile | null, userName: string
+  instruction: string, profile: ArgoProfile | null, userName: string, cible?: CibleReponse,
 ): Promise<string> {
   const r = await callAtlasWorker<{ html?: string }>('ai/free-reply', {
-    subject, body: (body || '').slice(0, 1500), senderName, instruction, profile, userName,
+    subject, body: (body || '').slice(0, 1500), senderName, instruction, profile, userName, ...cible,
   });
   return String(r.html || '').trim();
 }
 
-// ── Tone Adaptation ──
+// ── Registre tu / vous (aucun appel IA) ──
 
-export function getSalutation(profile: ArgoProfile | null, senderName?: string): string {
-  if (!profile) return 'Bonjour,';
-
-  const lang = profile.languePreferee || 'FR';
-  const isTu = profile.tonPrefere === 'Amical' ||
-    (senderName && profile.tutoiementAvec.some(n => n.toLowerCase().includes(senderName.toLowerCase())));
-  const prenom = profile.prenom || '';
-
-  switch (lang) {
-    case 'EN': return prenom ? `Dear ${prenom},` : 'Dear Sir/Madam,';
-    case 'DE': return isTu ? `Hallo ${prenom},` : `Sehr geehrte Damen und Herren,`;
-    case 'LU': return prenom ? `Gudde Moien ${prenom},` : 'Gudde Moien,';
-    default:
-      if (isTu && prenom) return `Salut ${prenom},`;
-      if (prenom) return `Bonjour ${prenom},`;
-      return 'Bonjour,';
-  }
+export interface RegistreContact {
+  tu: boolean;
+  source: 'profil' | 'interne' | 'defaut' | 'erreur';
+  /** Formule d'appel (« Bonjour Aline, ») dans ce registre. */
+  appel: string;
+  prenomContact: string;
+  /** Prénom de la personne connectée (fin d'un mail tutoyé). */
+  prenom: string;
+  /** Phrase affichée : ce qui a été choisi et pourquoi, copies comprises. */
+  explication: string;
 }
 
-export function getClosing(profile: ArgoProfile | null, senderName?: string): string {
-  if (!profile) return 'Cordialement,';
+export async function fetchRegistreContact(
+  contactEmail: string, contactNom: string, autres: Array<{ email: string; nom: string }> = [],
+): Promise<RegistreContact | null> {
+  if (!contactEmail) return null;
+  try {
+    return await callAtlasWorker<RegistreContact>('contacts/registre', { contactEmail, contactNom, autres, nbAutres: autres.length });
+  } catch { return null; }
+}
 
-  const lang = profile.languePreferee || 'FR';
-  const isTu = profile.tonPrefere === 'Amical' ||
-    (senderName && profile.tutoiementAvec.some(n => n.toLowerCase().includes(senderName.toLowerCase())));
+/** Le registre choisi d'un clic devient celui du profil (worker) ; jamais bloquant pour la réponse. */
+export function memoriserRegistreChoisi(contactEmail: string, vers: 'tu' | 'vous'): void {
+  if (!contactEmail) return;
+  callAtlasWorker('contacts/registre-choisi', { contactEmail, vers }).catch(e => console.warn('[argo] registre non mémorisé :', e));
+}
 
-  switch (lang) {
-    case 'EN': return isTu ? 'Best regards,' : 'Kind regards,';
-    case 'DE': return isTu ? 'Viele Grüße,' : 'Mit freundlichen Grüßen,';
-    case 'LU': return 'Mat beschte Gréiss,';
-    default: return isTu ? 'A bientôt,' : 'Cordialement,';
+// ── Tone Adaptation ──
+
+/** Appel d'un modèle : décidé par le worker ; sans réponse de sa part, « Bonjour Prénom, ». */
+export function getSalutation(profile: ArgoProfile | null, registre: RegistreContact | null): string {
+  if (registre?.appel) return registre.appel;
+  return profile?.prenom ? `Bonjour ${profile.prenom},` : 'Bonjour,';
+}
+
+/** Formule de fin d'un modèle, sans signature (Exclaimer) ; en tutoiement, le prénom seul est ajouté par finDeMail. */
+export function getClosing(profile: ArgoProfile | null, tu: boolean): string {
+  switch (profile?.languePreferee) {
+    case 'EN': return 'Kind regards,';
+    case 'DE': return tu ? 'Viele Grüße,' : 'Mit freundlichen Grüßen,';
+    case 'LU': return tu ? 'Mat beschte Gréiss,' : 'Mat frëndleche Gréiss,';
+    default: return tu ? 'Bien à toi,' : 'Bien à vous,';
   }
 }
 
 export async function adaptEmailBody(
-  html: string, profile: ArgoProfile | null, senderName?: string
+  html: string, profile: ArgoProfile | null, senderName: string, cible: CibleReponse | undefined, tu: boolean,
 ): Promise<string> {
   if (!profile || !html) return html;
   try {
-    const r = await callAtlasWorker<{ html?: string }>('ai/adapt', { html, profile, senderName: senderName || '' });
+    const r = await callAtlasWorker<{ html?: string }>('ai/adapt', { html, profile, senderName, ...cible });
     const adapted = String(r.html || '').trim();
     if (adapted && adapted.includes('<')) return adapted;
-    return simpleAdapt(html, profile, senderName);
+    return simpleAdapt(html, tu);
   } catch {
-    return simpleAdapt(html, profile, senderName);
+    return simpleAdapt(html, tu);
   }
 }
 
-function simpleAdapt(html: string, profile: ArgoProfile, senderName?: string): string {
-  const salutation = getSalutation(profile, senderName);
-  const closing = getClosing(profile, senderName);
-  const isTu = profile.tonPrefere === 'Amical' ||
-    (senderName && profile.tutoiementAvec.some(n => n.toLowerCase().includes((senderName || '').toLowerCase())));
-
+function simpleAdapt(html: string, tu: boolean): string {
+  if (!tu) return html;
   let adapted = html;
-  adapted = adapted.replace(/<p>Bonjour,<\/p>/i, `<p>${salutation}</p>`);
-  adapted = adapted.replace(/^Bonjour,/im, salutation);
-  adapted = adapted.replace(/<p>Cordialement,<\/p>/i, `<p>${closing}</p>`);
-  adapted = adapted.replace(/Cordialement,/i, closing);
-
-  if (isTu) {
-    adapted = adapted.replace(/Veuillez trouver/gi, 'Tu trouveras');
-    adapted = adapted.replace(/Veuillez cliquer/gi, 'Clique');
-    adapted = adapted.replace(/Veuillez/gi, "N'hésite pas à");
-    adapted = adapted.replace(/votre espace/gi, 'ton espace');
-    adapted = adapted.replace(/votre demande/gi, 'ta demande');
-    adapted = adapted.replace(/votre email/gi, 'ton email');
-    adapted = adapted.replace(/Vous trouverez/gi, 'Tu trouveras');
-    adapted = adapted.replace(/vous trouverez/gi, 'tu trouveras');
-    adapted = adapted.replace(/N'hésitez pas/gi, "N'hésite pas");
-    adapted = adapted.replace(/n'hésitez pas/gi, "n'hésite pas");
-    adapted = adapted.replace(/je vous répondrai/gi, 'je te répondrai');
-  }
-
+  adapted = adapted.replace(/Veuillez trouver/gi, 'Tu trouveras');
+  adapted = adapted.replace(/Veuillez cliquer/gi, 'Clique');
+  adapted = adapted.replace(/Veuillez/gi, "N'hésite pas à");
+  adapted = adapted.replace(/votre espace/gi, 'ton espace');
+  adapted = adapted.replace(/votre demande/gi, 'ta demande');
+  adapted = adapted.replace(/votre email/gi, 'ton email');
+  adapted = adapted.replace(/Vous trouverez/gi, 'Tu trouveras');
+  adapted = adapted.replace(/vous trouverez/gi, 'tu trouveras');
+  adapted = adapted.replace(/N'hésitez pas/gi, "N'hésite pas");
+  adapted = adapted.replace(/n'hésitez pas/gi, "n'hésite pas");
+  adapted = adapted.replace(/je vous répondrai/gi, 'je te répondrai');
   return adapted;
 }

@@ -18,7 +18,7 @@ import { changerProjet, delierProjet } from '../api/projet-mail';
 import { monterChoixProjet } from './carte-pret';
 import {
   fetchDossiers, fetchDossierProjet, rangerDansDossier, fetchOffreFournisseur, preparerRemerciementOffre, executerAction,
-  annulerAction, estVerrouFerme, type DossierOutlook, type OffreFournisseurContexte,
+  annulerAction, estVerrouFerme, type DossierOutlook, type OffreFournisseurContexte, type ProjetLieRangement,
 } from '../api/agent';
 import { getAllProjets } from '../api/airtable';
 import { renderImportDossier, renderContactDevis } from './agent-parite';
@@ -46,13 +46,13 @@ const erreur = (quoi: string, e: unknown) => `<p class="agent-error" role="alert
  * Microsoft ne le donne plus (il échouait avec un faux « rouvre ta session »). Renvoie le chemin
  * final et l'action à annuler.
  */
-export async function rangerMail(ctx: CtxDossiers, cible: { dossier?: DossierOutlook; creer?: { chemin: string; projetId?: string; mandatId?: string }; projetId?: string }): Promise<{ chemin: string; cree: boolean; actionId?: string; parOutlook?: boolean; dossierId?: string }> {
+export async function rangerMail(ctx: CtxDossiers, cible: { dossier?: DossierOutlook; creer?: { chemin: string; projetId?: string; mandatId?: string }; projetId?: string }): Promise<{ chemin: string; cree: boolean; actionId?: string; parOutlook?: boolean; dossierId?: string; projetLie?: ProjetLieRangement; projetsPossibles?: Array<{ id: string; libelle: string }> }> {
   const r = await rangerDansDossier({
     messageId: ctx.messageId, ...(ctx.mailbox ? { mailbox: ctx.mailbox } : {}),
     ...(cible.dossier ? { dossierId: cible.dossier.id } : {}), ...(cible.creer ? { creer: cible.creer } : {}),
     ...(cible.projetId ? { projetId: cible.projetId } : {}),
   });
-  return { chemin: r.dossier.chemin, cree: r.cree, ...(r.dossier.id ? { dossierId: r.dossier.id } : {}), ...(r.actionId ? { actionId: r.actionId } : {}) };
+  return { chemin: r.dossier.chemin, cree: r.cree, ...(r.dossier.id ? { dossierId: r.dossier.id } : {}), ...(r.actionId ? { actionId: r.actionId } : {}), ...(r.projetLie ? { projetLie: r.projetLie } : {}), ...(r.projetsPossibles ? { projetsPossibles: r.projetsPossibles } : {}) };
 }
 
 function faitHtml(r: { chemin: string; cree: boolean; actionId?: string }): string {
@@ -67,6 +67,51 @@ function brancherAnnuler(host: HTMLElement, actionId: string | undefined, onInfo
     b.disabled = true;
     try { await annulerAction(actionId); b.replaceWith(Object.assign(document.createElement('span'), { className: 'agent-muted', textContent: 'Annulé : mail remis à sa place' })); onInfo?.('Rangement annulé', 'success'); }
     catch (e) { b.disabled = false; onInfo?.(`Annulation impossible : ${humanError(e)}`, 'error'); }
+  });
+}
+
+/**
+ * Après un rangement (fiche recZmIQMC736Fy6fb) : le mail est LIÉ au projet du dossier. On le dit, avec
+ * pourquoi quand c'est une déduction d'ATLAS, et on laisse corriger (« Changer de projet », « Délier » :
+ * mémorisés par le worker comme corrections). Plusieurs projets possibles dans le dossier : la personne choisit.
+ */
+export function afficherProjetRange(zone: HTMLElement, ctx: CtxDossiers & { conversationId?: string }, r: { projetLie?: ProjetLieRangement; projetsPossibles?: Array<{ id: string; libelle: string }> }): void {
+  const pl = r.projetLie;
+  const poss = r.projetsPossibles || [];
+  if (!pl && !poss.length) { zone.hidden = true; zone.innerHTML = ''; return; }
+  zone.hidden = false;
+  const erreurZone = (txt: string) => { const e = zone.querySelector<HTMLElement>('[data-erreur]'); if (e) { e.hidden = false; e.innerHTML = `<p class="agent-error" role="alert">${escapeHtml(txt)}</p>`; } };
+  const lier = async (p: { id: string; libelle: string }, ancien?: string) => {
+    try {
+      const rr = await changerProjet({ messageId: ctx.messageId, projetId: p.id, ranger: false, ...(ancien ? { ancienProjetId: ancien } : {}), ...(ctx.mailbox ? { mailbox: ctx.mailbox } : {}) });
+      ctx.onInfo?.(`Lié à ${rr.projet.libelle}`, 'success');
+      afficherProjetRange(zone, ctx, { projetLie: { id: rr.projet.id, libelle: rr.projet.libelle, deduit: false, raison: '' } });
+    } catch (e) { erreurZone(`Changement impossible : ${texteErreur(e)}`); }
+  };
+  if (!pl) {
+    zone.innerHTML = `<div class="agent-carte-titre">${icon('folder', 14)} Plusieurs projets dans ce dossier : lequel ?</div>
+      <div class="agent-muted">Le mail est rangé, pas encore lié. Choisis le projet : ATLAS s'en souviendra.</div>
+      <ul class="agent-faites">${poss.map((p, i) => `<li><button type="button" class="agent-link" data-p="${i}">${escapeHtml(p.libelle)}</button></li>`).join('')}</ul>
+      <div data-erreur hidden></div>`;
+    zone.querySelectorAll<HTMLButtonElement>('[data-p]').forEach(b => b.addEventListener('click', () => { const p = poss[Number(b.dataset.p)]; if (p) void lier(p); }));
+    return;
+  }
+  zone.innerHTML = `<div class="agent-carte-titre">${icon('check-circle', 14)} ${pl.deduit ? 'Lié au projet probable' : 'Lié au projet'} ${escapeHtml(pl.libelle)}</div>
+    ${pl.deduit && pl.raison ? `<div class="agent-muted">ATLAS pense que c'est ce projet. ${escapeHtml(pl.raison)}.</div>` : ''}
+    <div class="agent-liens"><button type="button" class="agent-link" data-changer>Changer de projet</button><button type="button" class="agent-link" data-delier>Délier</button></div>
+    <div data-choix hidden></div><div data-erreur hidden></div>`;
+  zone.querySelector('[data-changer]')?.addEventListener('click', () => {
+    const c = zone.querySelector<HTMLElement>('[data-choix]');
+    if (c) monterChoixProjet(c, p => lier(p, pl.id), () => undefined);
+  });
+  zone.querySelector<HTMLButtonElement>('[data-delier]')?.addEventListener('click', async ev => {
+    const b = ev.currentTarget as HTMLButtonElement;
+    b.disabled = true;
+    try {
+      await delierProjet({ messageId: ctx.messageId, projetId: pl.id, ...(ctx.conversationId ? { conversationId: ctx.conversationId } : {}), ...(ctx.mailbox ? { mailbox: ctx.mailbox } : {}) });
+      ctx.onInfo?.('Délié du projet : ce choix est retenu pour ce fil', 'success');
+      zone.innerHTML = '<p class="agent-muted">Mail délié du projet. Il reste rangé dans son dossier.</p>';
+    } catch (e) { b.disabled = false; erreurZone(`Impossible de délier : ${texteErreur(e)}`); }
   });
 }
 
@@ -107,9 +152,11 @@ export async function renderDossierProjet(host: HTMLElement, ctx: CtxDossiers & 
     btn.textContent = 'En cours…';
     try {
       const r = await rangerMail(ctx, cible);
-      host.innerHTML = `${faitHtml(r)}<div data-import hidden></div>`;
+      host.innerHTML = `${faitHtml(r)}<div data-projet-lie hidden></div><div data-import hidden></div>`;
       brancherAnnuler(host, r.actionId, ctx.onInfo);
-      ctx.onInfo?.(`Rangé dans ${r.chemin}`, 'success');
+      ctx.onInfo?.(`Rangé dans ${r.chemin}${r.projetLie ? `, lié à ${r.projetLie.libelle}` : ''}`, 'success');
+      const zp = host.querySelector<HTMLElement>('[data-projet-lie]');
+      if (zp) afficherProjetRange(zp, ctx, r);
       const zi = host.querySelector<HTMLElement>('[data-import]');
       if (zi && ctx.projetId && r.dossierId) renderImportDossier(zi, { ...ctx, projetId: ctx.projetId, dossier: { id: r.dossierId, chemin: r.chemin } });
     } catch (e) {
@@ -192,9 +239,11 @@ export function renderClasserOutlook(host: HTMLElement, ctx: CtxClasser): void {
     res.hidden = true;
     try {
       const r = await rangerMail(ctx, cible);
-      host.querySelector('.agent-carte')!.innerHTML = `${faitHtml(r)}<div data-import hidden></div>`;
+      host.querySelector('.agent-carte')!.innerHTML = `${faitHtml(r)}<div data-projet-lie hidden></div><div data-import hidden></div>`;
       brancherAnnuler(host, r.actionId, ctx.onInfo);
-      ctx.onInfo?.(`Classé dans ${r.chemin}`, 'success');
+      ctx.onInfo?.(`Classé dans ${r.chemin}${r.projetLie ? `, lié à ${r.projetLie.libelle}` : ''}`, 'success');
+      const zp = host.querySelector<HTMLElement>('[data-projet-lie]');
+      if (zp) afficherProjetRange(zp, ctx, r);
       // Mails déjà présents dans le dossier du projet : proposés à l'import dans le projet (comme ATLAS).
       const zi = host.querySelector<HTMLElement>('[data-import]');
       if (zi && cible.projetId && r.dossierId) renderImportDossier(zi, { ...ctx, projetId: cible.projetId, dossier: { id: r.dossierId, chemin: r.chemin } });

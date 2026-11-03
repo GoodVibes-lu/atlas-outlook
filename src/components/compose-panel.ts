@@ -10,14 +10,21 @@
  * les liens courts vibes.lu/p/…, insérés au curseur (bouton compatible Outlook) ; pièces déposées
  * retirées du brouillon si la case reste cochée (removeAttachmentAsync). Lien court d'un lien de
  * partage collé : toujours possible. Aucun envoi, jamais de signature.
+ *
+ * Réponse (02/11/2026, Charles) : tout texte proposé (réponse ARGO, proposition, modèle) passe par le
+ * même aperçu modifiable, avec « Passer au tutoiement / au vouvoiement » et « Répondre à tous » coché
+ * dès qu'une autre personne est dans l'échange. Le tu / vous est décidé par le worker d'après la façon
+ * dont la personne écrit à ce contact, jamais d'après le mail reçu.
  */
 
 import { getEmailTemplates, fetchContactArgoProfile } from '../api/airtable';
-import { getSalutation, getClosing, adaptEmailBody, analyzeReceivedEmail, generateQuickReplies, generateFreeReply } from '../api/argo';
+import { getSalutation, getClosing, adaptEmailBody, analyzeReceivedEmail, generateQuickReplies, generateFreeReply, fetchRegistreContact, type CibleReponse, type RegistreContact } from '../api/argo';
 import type { EmailTemplate, ArgoProfile } from '../types';
 import { showToast } from '../taskpane';
 import { supportsMailbox } from '../api/platform';
 import { renderModeles, renderPiecesLourdes, type DepotCtx } from './agent-outils';
+import { brancherBoutonRegistre, type BoutonRegistre } from './bouton-registre';
+import { autresParticipants, monAdresse, ouvrirReponse, type Participant } from '../api/repondre';
 import { convertToRestId } from '../api/graph';
 import { escapeHtml, escapeError, sanitizeHtml } from '../utils/html';
 import { humanError } from '../api/net';
@@ -32,6 +39,12 @@ export class ComposePanel {
   private argoProfile: ArgoProfile | null = null;
   private recipientEmail = '';
   private isReply = false;
+  private recipientNom = '';
+  private autres: Participant[] = [];
+  private registre: RegistreContact | null = null;
+  /** Registre choisi d'un clic pour cette réponse : il prime sur la décision du worker. */
+  private registreChoisi: 'tu' | 'vous' | null = null;
+  private boutonRegistre: BoutonRegistre | null = null;
 
   constructor(container: HTMLElement, userName: string, options?: { isReply?: boolean }) {
     this.container = container;
@@ -69,11 +82,13 @@ export class ComposePanel {
         <section id="free-reply-section" class="section" aria-labelledby="cp-h-free">
           <h2 class="section-heading" id="cp-h-free">Dis à ARGO quoi répondre</h2>
           <textarea class="form-input" id="free-reply-instruction" rows="3" aria-labelledby="cp-h-free" placeholder="En quelques mots : « décline, trop cher, on verra l'an prochain » ou « confirme et propose mardi 10 h ». Vide : réponse polie d'attente."></textarea>
-          <p class="help">Salutation, langue et tutoiement repris du mail reçu. La signature est ajoutée par Exclaimer.</p>
+          <p class="help" id="free-reply-registre-note">Langue reprise du mail reçu ; tu ou vous selon ta façon d'écrire à cette personne. La signature est ajoutée par Exclaimer.</p>
           <button type="button" class="btn btn-argo btn-block" id="free-reply-btn">${icon('bolt', 14)}<span>Rédiger avec ARGO</span><span class="argo-tag" aria-hidden="true">IA</span></button>
           <div id="free-reply-preview" class="stack-sm" style="display:none;">
-            <p class="eyebrow">Aperçu</p>
-            <div id="free-reply-content" class="template-preview"></div>
+            <p class="eyebrow">Aperçu, modifiable</p>
+            <div id="free-reply-content" class="template-preview" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Texte de la réponse"></div>
+            <div id="free-reply-bascule"></div>
+            <label class="help" id="repondre-tous-wrap" hidden><input type="checkbox" id="repondre-tous" checked> <span id="repondre-tous-libelle">Répondre à tous</span></label>
             <button type="button" class="btn btn-primary btn-block" id="free-reply-send-btn">${icon('reply', 14)}Répondre avec ce texte</button>
           </div>
         </section>
@@ -121,6 +136,20 @@ export class ComposePanel {
     document.getElementById('reply-btn')?.addEventListener('click', () => this.replyWithTemplate());
     document.getElementById('free-reply-btn')?.addEventListener('click', () => this.generateFreeReplyContent());
     document.getElementById('free-reply-send-btn')?.addEventListener('click', () => this.sendFreeReply());
+    const apercu = document.getElementById('free-reply-content');
+    const bascule = document.getElementById('free-reply-bascule');
+    if (apercu && bascule) {
+      this.boutonRegistre = brancherBoutonRegistre(bascule, {
+        format: 'html', zone: apercu,
+        lire: () => apercu.innerHTML,
+        ecrire: (html) => { apercu.innerHTML = sanitizeHtml(html); },
+        apres: (vers) => {
+          this.registreChoisi = vers;
+          const note = document.getElementById('free-reply-registre-note');
+          if (note) note.textContent = `${vers === 'tu' ? 'Tutoiement' : 'Vouvoiement'} choisi pour cette réponse. La signature est ajoutée par Exclaimer.`;
+        },
+      });
+    }
   }
 
   // ── Agent d'inbox, phase 6 : modèles de réponse et pièces jointes lourdes ──
@@ -228,11 +257,20 @@ export class ComposePanel {
         const from = item.from;
         if (from) {
           this.recipientEmail = from.emailAddress || '';
+          this.recipientNom = from.displayName || '';
+          this.autres = autresParticipants(item, monAdresse());
           recipientInfo.innerHTML = `
             <div class="email-card-subject">${this.escapeHtml(from.displayName || from.emailAddress || '')}</div>
             <div class="email-card-meta">${this.escapeHtml(from.emailAddress || '')}</div>
+            ${this.autres.length ? `<div class="email-card-meta">Et à : ${this.escapeHtml(this.autres.map(a => a.nom || a.email).join(', '))}</div>` : ''}
             <div class="email-card-meta" style="margin-top:4px;">${this.escapeHtml(typeof item.subject === 'string' ? item.subject : '')}</div>
           `;
+          if (this.autres.length) {
+            const wrap = document.getElementById('repondre-tous-wrap');
+            const libelle = document.getElementById('repondre-tous-libelle');
+            if (wrap) wrap.hidden = false;
+            if (libelle) libelle.textContent = `Répondre à tous (${this.autres.length + 1} personnes)`;
+          }
           this.loadArgoProfile();
         }
         // Analyze the received email for tone + generate quick replies
@@ -245,6 +283,7 @@ export class ComposePanel {
             if (result.status === Office.AsyncResultStatus.Succeeded && result.value.length > 0) {
               const to = result.value;
               this.recipientEmail = to[0]?.emailAddress || '';
+              this.recipientNom = to[0]?.displayName || '';
               recipientInfo.innerHTML = `
                 <div class="email-card-subject">${to.map((r: any) => `${escapeHtml(r.displayName || '')} &lt;${escapeHtml(r.emailAddress)}&gt;`).join(', ')}</div>
               `;
@@ -277,14 +316,21 @@ export class ComposePanel {
     if (!this.recipientEmail) return;
 
     try {
-      this.argoProfile = await fetchContactArgoProfile(this.recipientEmail);
+      const [profil, registre] = await Promise.all([
+        fetchContactArgoProfile(this.recipientEmail),
+        fetchRegistreContact(this.recipientEmail, this.recipientNom, this.autres),
+      ]);
+      this.argoProfile = profil;
+      this.registre = registre;
+      const note = document.getElementById('free-reply-registre-note');
+      if (note && registre?.explication && !this.registreChoisi) note.textContent = `${registre.explication} La signature est ajoutée par Exclaimer.`;
+      if (this.selectedTemplate) this.updatePreview();
       if (this.argoProfile) {
         const profileSection = document.getElementById('argo-profile-section')!;
         const profileInfo = document.getElementById('argo-profile-info')!;
         profileSection.style.display = 'block';
 
-        const isTu = this.argoProfile.tonPrefere === 'Amical' ||
-          this.argoProfile.tutoiementAvec.some(n => n.toLowerCase().includes(this.userName.toLowerCase()));
+        const isTu = this.tutoie();
 
         profileInfo.innerHTML = `
           <p class="person-name">${escapeHtml(this.argoProfile.prenom)} ${escapeHtml(this.argoProfile.nom)}</p>
@@ -308,7 +354,7 @@ export class ComposePanel {
         const subject = typeof (item as any).subject === 'string' ? (item as any).subject : '';
         const from = (item as any).from?.displayName || '';
 
-        const analysis = await analyzeReceivedEmail(subject, body, from);
+        const analysis = await analyzeReceivedEmail(subject, body, from, this.recipientEmail ? { contactEmail: this.recipientEmail, contactNom: this.recipientNom, nbAutres: this.autres.length } : undefined);
 
         const section = document.getElementById('received-analysis')!;
         const info = document.getElementById('received-analysis-info')!;
@@ -318,7 +364,7 @@ export class ComposePanel {
           <dl class="facts" style="margin-top:0;">
             <dt>Ressenti</dt><dd>${escapeHtml(analysis.sentiment)}</dd>
             <dt>Urgence</dt><dd>${escapeHtml(analysis.urgence)}</dd>
-            <dt>Ton</dt><dd>${escapeHtml(analysis.tonUtilise)}</dd>
+            <dt>Son ton</dt><dd>${escapeHtml(analysis.tonUtilise)}</dd>
           </dl>
           ${analysis.suggestions.length > 0 ? `<p class="eyebrow" style="margin-top:10px;">Pistes de réponse</p><ul class="agent-facts" style="margin-top:4px;">${analysis.suggestions.map(s => `<li>${escapeHtml(s)}</li>`).join('')}</ul>` : ''}
         `;
@@ -385,6 +431,25 @@ export class ComposePanel {
     this.updatePreview();
   }
 
+  /** Tu / vous de CE mail : le clic de la personne, sinon la décision du worker, sinon vous. */
+  private tutoie(): boolean {
+    return this.registreChoisi ? this.registreChoisi === 'tu' : !!this.registre?.tu;
+  }
+
+  /** À qui l'on écrit, pour la décision du registre côté worker. */
+  private cible(): CibleReponse {
+    return { contactEmail: this.recipientEmail, contactNom: this.recipientNom, nbAutres: this.autres.length, registreChoisi: this.registreChoisi };
+  }
+
+  /** Ouverture et fin d'un modèle, un seul registre ; aucune signature (Exclaimer), prénom seul si l'on tutoie. */
+  private assemblerModele(body: string): string {
+    const tu = this.tutoie();
+    const salutation = getSalutation(this.argoProfile, this.registre);
+    const closing = getClosing(this.argoProfile, tu);
+    const prenom = tu ? (this.registre?.prenom || this.userName.split(/\s+/)[0] || '') : '';
+    return `<p>${escapeHtml(salutation)}</p>${sanitizeHtml(body)}<p>${escapeHtml(closing)}${prenom ? `<br/>${escapeHtml(prenom)}` : ''}</p>`;
+  }
+
   /** Pick the right language version of the template based on ARGO profile */
   private getTemplateContent(): { body: string; subject: string; lang: string } {
     if (!this.selectedTemplate) return { body: '', subject: '', lang: 'FR' };
@@ -414,22 +479,15 @@ export class ComposePanel {
       subject = subject.replaceAll(`{{${varName}}}`, value);
     });
 
-    // Apply ARGO salutation/closing
-    const salutation = getSalutation(this.argoProfile, this.userName);
-    const closing = getClosing(this.argoProfile, this.userName);
-
     // IA servie par le worker (aucune clé dans le complément) : adaptation dès qu'un profil ARGO existe.
     const hasAI = !!this.argoProfile;
     const langBadge = content.lang !== 'FR' ? ` <span class="badge">${escapeHtml(content.lang)}</span>` : '';
 
     preview.innerHTML = `
-      ${hasAI ? `<p class="help" style="margin-bottom:6px;">${icon('bolt', 12)}ARGO l'adaptera à la personne (${this.argoProfile!.tonPrefere === 'Amical' ? 'tu' : 'vous'}, ${escapeHtml(content.lang)})${langBadge}</p>` : ''}
+      ${hasAI ? `<p class="help" style="margin-bottom:6px;">${icon('bolt', 12)}ARGO l'adaptera à la personne (${this.tutoie() ? 'tu' : 'vous'}, ${escapeHtml(content.lang)})${langBadge}</p>` : ''}
       <div style="margin-bottom:8px;font-weight:650;font-size:12px;">Objet : ${this.escapeHtml(subject)}</div>
       <hr style="border:none;border-top:1px solid var(--atlas-border);margin:8px 0;"/>
-      <p>${escapeHtml(salutation)}</p>
-      <div>${sanitizeHtml(body)}</div>
-      <p>${escapeHtml(closing)}</p>
-      <p>${escapeHtml(this.userName)}<br/>GOOD VIBES events & communications</p>
+      ${this.assemblerModele(body)}
     `;
   }
 
@@ -455,16 +513,12 @@ export class ComposePanel {
         subject = subject.replaceAll(`{{${varName}}}`, value);
       });
 
-      // Apply ARGO salutation + closing
-      const salutation = getSalutation(this.argoProfile, this.userName);
-      const closing = getClosing(this.argoProfile, this.userName);
-
-      let fullHtml = `<p>${escapeHtml(salutation)}</p>${sanitizeHtml(body)}<p>${escapeHtml(closing)}</p><p>${escapeHtml(this.userName)}<br/>GOOD VIBES events &amp; communications</p>`;
+      let fullHtml = this.assemblerModele(body);
 
       // Adaptation IA complète (worker + Agency Brain) — Claude réécrit naturellement
       if (this.argoProfile) {
         try {
-          fullHtml = sanitizeHtml(await adaptEmailBody(fullHtml, this.argoProfile, this.userName));
+          fullHtml = sanitizeHtml(await adaptEmailBody(fullHtml, this.argoProfile, this.userName, this.cible(), this.tutoie()));
         } catch { /* fallback to assembled version */ }
       }
 
@@ -512,7 +566,15 @@ export class ComposePanel {
     }
   }
 
-  private freeReplyHtml = '';
+  /** Tout texte proposé arrive ici : modifiable, tu / vous en un clic, puis « Répondre avec ce texte ». */
+  private montrerApercu(html: string): void {
+    const section = document.getElementById('free-reply-preview')!;
+    const contenu = document.getElementById('free-reply-content')!;
+    section.style.display = 'block';
+    contenu.innerHTML = sanitizeHtml(html);
+    this.boutonRegistre?.rafraichir();
+    section.scrollIntoView({ block: 'nearest' });
+  }
 
   /** Load 3 quick reply suggestions from AI */
   private async loadQuickReplies(): Promise<void> {
@@ -529,7 +591,7 @@ export class ComposePanel {
       if (!bodyText) return;
 
       const senderName = item.from?.displayName || '';
-      const replies = await generateQuickReplies(subject, bodyText, senderName, this.argoProfile, this.userName);
+      const replies = await generateQuickReplies(subject, bodyText, senderName, this.argoProfile, this.userName, this.cible());
       if (replies.length === 0) return;
 
       const section = document.getElementById('quick-replies-section')!;
@@ -546,11 +608,7 @@ export class ComposePanel {
         btn.addEventListener('click', () => {
           const idx = parseInt(btn.getAttribute('data-idx')!);
           const reply = replies[idx];
-          if (reply) {
-            const mailItem = Office.context.mailbox.item;
-            (mailItem as any)?.displayReplyForm?.({ htmlBody: sanitizeHtml(reply.body) });
-            showToast('Réponse ouverte', 'success');
-          }
+          if (reply) this.montrerApercu(reply.body);
         });
       });
     } catch { /* non-blocking */ }
@@ -577,13 +635,7 @@ export class ComposePanel {
       });
 
       const senderName = item.from?.displayName || '';
-      this.freeReplyHtml = sanitizeHtml(await generateFreeReply(subject, bodyText, senderName, instruction, this.argoProfile, this.userName));
-
-      // Show preview
-      const previewSection = document.getElementById('free-reply-preview')!;
-      const previewContent = document.getElementById('free-reply-content')!;
-      previewSection.style.display = 'block';
-      previewContent.innerHTML = this.freeReplyHtml;
+      this.montrerApercu(await generateFreeReply(subject, bodyText, senderName, instruction, this.argoProfile, this.userName, this.cible()));
     } catch (err) {
       showToast(`${humanError(err)}`, 'error');
     } finally {
@@ -592,15 +644,22 @@ export class ComposePanel {
     }
   }
 
-  /** Send the free-form generated reply */
+  /** Ouvre la réponse d'Outlook avec le texte de l'aperçu, modifications comprises. Rien n'est envoyé. */
   private async sendFreeReply(): Promise<void> {
-    if (!this.freeReplyHtml) return;
-    const item = Office.context.mailbox.item;
-    (item as any)?.displayReplyForm?.({ htmlBody: this.freeReplyHtml });
-    showToast('Réponse ouverte', 'success');
+    const html = sanitizeHtml(document.getElementById('free-reply-content')?.innerHTML || '');
+    if (!html.trim()) return;
+    const tous = (document.getElementById('repondre-tous') as HTMLInputElement | null)?.checked !== false;
+    try {
+      const ouvert = ouvrirReponse(Office.context.mailbox.item, html, tous);
+      showToast(ouvert === 'tous' ? 'Réponse à tous ouverte' : 'Réponse ouverte', 'success');
+      this.boutonRegistre?.memoriser(this.recipientEmail);
+    } catch (err) {
+      console.warn('[ComposePanel] réponse préremplie impossible :', err);
+      showToast('Réponse préremplie impossible ici : copie le texte.', 'error');
+    }
   }
 
-  /** Reply mode: open Outlook reply form with adapted template content */
+  /** Reply mode: template adapted and loaded in the editable preview */
   private async replyWithTemplate(): Promise<void> {
     if (!this.selectedTemplate) return;
 
@@ -619,26 +678,18 @@ export class ComposePanel {
         body = body.replaceAll(`{{${varName}}}`, escapeHtml(value));
       });
 
-      // Apply ARGO salutation + closing
-      const salutation = getSalutation(this.argoProfile, this.userName);
-      const closing = getClosing(this.argoProfile, this.userName);
-      let fullHtml = `<p>${escapeHtml(salutation)}</p>${sanitizeHtml(body)}<p>${escapeHtml(closing)}</p><p>${escapeHtml(this.userName)}<br/>GOOD VIBES events &amp; communications</p>`;
+      let fullHtml = this.assemblerModele(body);
 
       // Adaptation IA complète (worker + Agency Brain)
       if (this.argoProfile) {
         try {
-          fullHtml = sanitizeHtml(await adaptEmailBody(fullHtml, this.argoProfile, this.userName));
+          fullHtml = sanitizeHtml(await adaptEmailBody(fullHtml, this.argoProfile, this.userName, this.cible(), this.tutoie()));
         } catch { /* fallback */ }
       }
 
-      // Open Outlook reply form with the adapted content
-      const item = Office.context.mailbox.item;
-      if (item) {
-        (item as any).displayReplyForm?.({
-          htmlBody: fullHtml,
-        });
-        showToast('Réponse ouverte avec le modèle adapté', 'success');
-      }
+      // Même aperçu que les autres réponses : relecture, tu / vous en un clic, puis « Répondre avec ce texte ».
+      this.montrerApercu(fullHtml);
+      showToast('Modèle adapté : relis-le dans l\'aperçu, puis réponds', 'success');
     } catch (err) {
       showToast(`${humanError(err)}`, 'error');
     } finally {

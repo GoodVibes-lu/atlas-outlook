@@ -10,6 +10,7 @@
 import type { Ctx } from './app';
 import type { DigestNewsletter, ReponseRedigee, TableauMail } from '../api/tableau';
 import { deposerBrouillon, programmerEnvoi, redigerArgo, remplirModeleTableau } from '../api/tableau';
+import { brancherBoutonRegistre } from '../components/bouton-registre';
 import { confirmerDansLaPage, confirmerParModale, envoyerDirect } from './envoi-direct';
 import {
   fetchEquipe, relacherMail, attribuerMail, ajouterCommentaire, fetchModeles, demanderRelance,
@@ -212,7 +213,8 @@ export async function composer(host: HTMLElement, m: TableauMail, ctx: Ctx, sour
     ${r.resumeIntention ? `<p class="tb-note">${h(r.resumeIntention)}</p>` : ''}
     ${manque.length ? `<p class="tb-warn">À compléter : ${manque.map(h).join(' · ')}</p>` : ''}
     <textarea class="tb-textarea" id="tb-texte" aria-label="Texte de la réponse">${h(r.texte)}</textarea>
-    <label class="tb-note"><input type="checkbox" id="tb-tous"> Répondre à tous</label>
+    <div id="tb-registre"></div>
+    <label class="tb-note"><input type="checkbox" id="tb-tous" checked> Répondre à tous</label>
     <div class="tb-actions">
       ${perso ? `<button type="button" class="tb-btn is-primary" id="tb-envoyer">${icon('reply', 14)}Envoyer</button>` : ''}
       ${perso && actives ? `<button type="button" class="tb-btn" id="tb-plus-tard">${icon('clock', 14)}Envoyer plus tard…</button>` : ''}
@@ -225,6 +227,11 @@ export async function composer(host: HTMLElement, m: TableauMail, ctx: Ctx, sour
     ${perso || actives ? '' : '<p class="tb-note">Le dépôt direct dans Outlook n\'est pas encore activé : copie le texte, ouvre le mail (Entrée) et colle-le dans ta réponse.</p>'}
     <div id="tb-apres"></div>`;
   const texte = () => (zone.querySelector('#tb-texte') as HTMLTextAreaElement).value;
+  // Tu / vous en un clic (même service qu'ATLAS) : le texte de la zone, modifications comprises.
+  const zoneTexte = zone.querySelector('#tb-texte') as HTMLTextAreaElement;
+  const bascule = brancherBoutonRegistre(zone.querySelector<HTMLElement>('#tb-registre')!, {
+    format: 'texte', zone: zoneTexte, classe: 'tb-btn', lire: texte, ecrire: (t) => { zoneTexte.value = t; },
+  });
   const tous = () => (zone.querySelector('#tb-tous') as HTMLInputElement).checked;
   const boutons = () => [...zone.querySelectorAll<HTMLButtonElement>('#tb-envoyer, #tb-plus-tard, #tb-deposer')];
   const figer = (on: boolean) => boutons().forEach(b => { b.disabled = on; });
@@ -248,7 +255,8 @@ export async function composer(host: HTMLElement, m: TableauMail, ctx: Ctx, sour
       },
       apresAnnulation: () => { apres.innerHTML = ''; figer(false); },
     });
-    if (issue !== 'envoye') figer(false);
+    if (issue === 'envoye') bascule.memoriser(m.from?.email || '');
+    else figer(false);
   });
   // « Envoyer plus tard… » : brouillon déposé (étape interne) puis remise différée d'Exchange, comme avant.
   zone.querySelector('#tb-plus-tard')?.addEventListener('click', async () => {
@@ -258,7 +266,8 @@ export async function composer(host: HTMLElement, m: TableauMail, ctx: Ctx, sour
       if (!d.depose || !d.brouillonId) { toast('Dépôt indisponible : envoi programmé impossible', 'info'); figer(false); return; }
       const apres = zone.querySelector<HTMLElement>('#tb-apres')!;
       const programme = await programmerPlusTard(apres, m, ctx, d.brouillonId);
-      if (!programme) figer(false);
+      if (programme) bascule.memoriser(m.from?.email || '');
+      else figer(false);
     } catch (e) { toast(humanError(e), 'error'); figer(false); }
   });
   zone.querySelector('#tb-deposer')?.addEventListener('click', async ev => {
@@ -267,6 +276,7 @@ export async function composer(host: HTMLElement, m: TableauMail, ctx: Ctx, sour
     try {
       const d = await deposerBrouillon(m.messageId, m.mailbox, texte(), tous());
       if (!d.depose) { toast('Dépôt indisponible : texte à copier', 'info'); b.disabled = false; return; }
+      bascule.memoriser(m.from?.email || '');
       // Boîte partagée : la réponse est déposée dans la conversation et Outlook l'ouvre (le tableau se
       // ferme pour qu'elle apparaisse devant) ; relecture et envoi depuis Outlook.
       if (d.webLink) ctx.openLink(d.webLink); else ctx.actions.ouvrir(m);

@@ -233,6 +233,17 @@ export function vouvoiementMarks(text: string): string[] {
   return (text || '').match(/(?<![A-Za-zÀ-ÿ'’-])(vous|votre|vos|v[ôo]tres?|n['’]h[ée]sitez pas)(?![A-Za-zÀ-ÿ'’])/gi) || [];
 }
 
+/**
+ * Registre d'un texte de réponse en français (texte ou HTML) ; null = ni tu ni vous (mail en anglais).
+ * Une marque de tutoiement l'emporte : un « vous » restant est alors un pluriel. Même règle que
+ * registreDuMail d'ATLAS (src/utils/mail-bascule-registre.ts).
+ */
+export function registreDuTexte(texte: string): 'tu' | 'vous' | null {
+  const t = String(texte || '').replace(/<style[\s\S]*?<\/style>/gi, ' ').replace(/<br\s*\/?>|<\/(?:p|div)>/gi, '\n').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ');
+  if (tutoiementMarks(t).length) return 'tu';
+  return vouvoiementMarks(t).length ? 'vous' : null;
+}
+
 // ── Pièce jointe annoncée ────────────────────────────────────────────────────
 
 const ANNONCE_PJ_RES: RegExp[] = [

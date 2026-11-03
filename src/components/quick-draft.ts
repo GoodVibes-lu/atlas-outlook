@@ -10,6 +10,7 @@
  * Jamais de signature (Exclaimer l'ajoute à l'envoi).
  */
 
+import { fetchRegistreContact } from '../api/argo';
 import { fetchQuickReply, fetchAutoDraft, type QuickReplyType } from '../api/agent';
 import { showToast } from '../taskpane';
 import { humanError } from '../api/net';
@@ -82,7 +83,7 @@ export class QuickDraftPanel {
 
         <section class="section" aria-labelledby="qd-h-auto">
           <h2 class="section-heading" id="qd-h-auto">Brouillon complet par ARGO</h2>
-          <p class="help">ARGO rédige une réponse d'après le fil (langue et tutoiement repris). Rien n'est envoyé : tu relis avant.</p>
+          <p class="help">ARGO rédige une réponse d'après le fil, en reprenant sa langue, au registre choisi ci-dessus (ta façon d'écrire à cette personne). Rien n'est envoyé : tu relis avant.</p>
           <button type="button" class="btn btn-argo btn-block agent-btn" id="auto-draft-btn">${icon('bolt', 14)}<span>Rédiger avec ARGO</span><span class="argo-tag" aria-hidden="true">IA</span></button>
         </section>
       </div>
@@ -91,6 +92,17 @@ export class QuickDraftPanel {
       btn.addEventListener('click', () => this.onQuickReply(btn.dataset.type as QuickReplyType));
     });
     this.container.querySelector('#auto-draft-btn')?.addEventListener('click', () => this.onAutoDraft());
+    void this.preselectionnerRegistre();
+  }
+
+  /** Registre proposé : la façon d'écrire à cette personne (jamais le mail reçu) ; modifiable dans la liste. */
+  private async preselectionnerRegistre(): Promise<void> {
+    try {
+      const r = await this.firstRecipient();
+      const registre = await fetchRegistreContact(r.emailAddress, r.displayName);
+      const liste = this.container.querySelector<HTMLSelectElement>('#quick-address');
+      if (liste && registre) liste.value = registre.tu ? 'tu' : 'vous';
+    } catch { /* la liste reste au vouvoiement */ }
   }
 
   private item(): any {
@@ -151,7 +163,9 @@ export class QuickDraftPanel {
         item?.body?.getAsync ? (cb: any) => item.body.getAsync(Office.CoercionType.Text, cb) : undefined,
         '',
       );
+      const address = (this.container.querySelector<HTMLSelectElement>('#quick-address')?.value || 'vous') as 'tu' | 'vous';
       const draft = await fetchAutoDraft({
+        address,
         email: {
           id: String(item?.itemId || 'compose-new'),
           subject: subject.replace(/^(re|tr|aw|fw|fwd)\s*:\s*/i, ''),

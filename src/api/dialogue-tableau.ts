@@ -11,6 +11,7 @@
  *     pour une page encore ouverte par un vieux manifeste).
  */
 
+import { ouvrirReponse } from './repondre';
 import { openExternal } from './platform';
 
 const MARQUE = 'tableau';
@@ -55,8 +56,8 @@ export function idDuLienOutlook(url: string): string {
 }
 
 /**
- * Séance de tri : ouvre le formulaire de réponse d'Outlook (Mailbox 1.1 `displayReplyForm`, nouvel
- * Outlook pour Mac compris) avec le texte préparé, SEULEMENT si la fenêtre parente montre ce mail-là
+ * Séance de tri : ouvre le formulaire de réponse d'Outlook, à tous s'il y a d'autres personnes
+ * (api/repondre.ts, Mailbox 1.1, nouvel Outlook pour Mac compris) avec le texte préparé, SEULEMENT si la fenêtre parente montre ce mail-là
  * (même internetMessageId). Office.js ne sait pas répondre à un autre mail que l'élément courant :
  * sinon false, et le tableau copie le texte puis ouvre le mail. Rien n'est envoyé.
  */
@@ -65,7 +66,7 @@ export function repondreSurElementCourant(messageId: string, html: string): bool
     const item: any = Office.context?.mailbox?.item;
     if (!item || typeof item.displayReplyForm !== 'function') return false;
     if (String(item.internetMessageId || '').trim() !== String(messageId || '').trim()) return false;
-    item.displayReplyForm(html);
+    ouvrirReponse(item, html);
     return true;
   } catch (e) {
     console.warn('[dialogue-tableau] displayReplyForm impossible :', e);

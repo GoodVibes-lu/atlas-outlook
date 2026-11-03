@@ -39,6 +39,7 @@
  * d'écriture (actions, rappels) restent disponibles : ils appellent le worker, pas Office.js.
  */
 
+import { autresParticipants, contactDuMailLu, monAdresse, ouvrirReponse } from '../api/repondre';
 import { fetchAgentState, fetchEmailSuggestions, decideExpediteur, fetchDetections, definirPreferenceTri, ciblePreference, type EmailActionSuggestion, type AgentPile } from '../api/agent';
 import type { InboxMessageState, InboxEngagement } from '../api/inbox-agent.types';
 import { renderJournal } from './agent-lists';
@@ -340,7 +341,9 @@ export class AgentPanel {
     if (rep && !this.reponseEnCours) {
       this.reponseAffichee = renderReponsePrete(rep, v.reponse || null, v.reponsesCourtes || [], {
         messageId: it.messageId, mailbox: it.mailbox, mobile: this.mobile, onInfo: showToast,
-        ...(this.mobile ? {} : { ouvrirDansOutlook: (texte: string) => this.repondreAvec(texte) }),
+        contactEmail: contactDuMailLu(),
+        autres: (() => { try { return autresParticipants(Office.context.mailbox?.item, monAdresse()).length; } catch { return 0; } })(),
+        ...(this.mobile ? {} : { ouvrirDansOutlook: (texte: string, tous?: boolean) => this.repondreAvec(texte, tous) }),
       });
       rep.addEventListener('focusin', () => { this.reponseEnCours = true; }, { once: true });
       if (this.reponseAffichee) { const b = this.$('agent-brouillon'); if (b) { b.hidden = true; b.innerHTML = ''; } }
@@ -802,7 +805,7 @@ export class AgentPanel {
 
   /** Réponse préremplie (HTML déjà prêt, ex. remerciement ARGO) : rien n'est envoyé. */
   private repondreHtml(html: string): void {
-    try { (Office.context.mailbox.item as any).displayReplyForm({ htmlBody: html }); }
+    try { ouvrirReponse(Office.context.mailbox.item, html); }
     catch (e) { console.warn('[AgentPanel] réponse préremplie impossible :', e); showToast('Réponse préremplie impossible ici : copie le texte.', 'error'); }
   }
 
@@ -817,12 +820,13 @@ export class AgentPanel {
 
   /**
    * « Répondre avec ce texte » (modèle rempli) : formulaire de réponse d'Outlook prérempli
-   * (displayReplyForm, Mailbox 1.0 ; bureau et web, jamais sur mobile). Rien n'est envoyé.
+   * à tous dès qu'une autre personne est dans l'échange (api/repondre.ts, Mailbox 1.1 ; bureau et
+   * web, jamais sur mobile). Rien n'est envoyé.
    */
-  private repondreAvec(texte: string): void {
+  private repondreAvec(texte: string, tous?: boolean): void {
     const html = texte.split(/\n{2,}/).map(p => `<p>${escapeHtml(p).replace(/\n/g, '<br/>')}</p>`).join('');
     try {
-      (Office.context.mailbox.item as any).displayReplyForm({ htmlBody: html });
+      ouvrirReponse(Office.context.mailbox.item, html, tous);
     } catch (e) {
       console.warn('[AgentPanel] réponse préremplie impossible :', e);
       showToast('Réponse préremplie impossible ici : copie le texte.', 'error');

@@ -19,12 +19,15 @@
  * Heuristique testée sur Outlook FR/EN/DE. Pas de dépendance externe.
  */
 
+import { retirerHtmlCache } from './html-visible';
+
 // ── HTML → texte simple ─────────────────────────────────────────────────────
 
 export function stripHtml(html: string): string {
   if (!html) return '';
+  // Garde anti-injection (19/10/2026) : texte caché (CSS, commentaires, attributs) retiré avant tout.
   // Strip <style> et <script> avec leur contenu
-  let s = html.replace(/<style[\s\S]*?<\/style>/gi, '');
+  let s = retirerHtmlCache(html).html.replace(/<style[\s\S]*?<\/style>/gi, '');
   s = s.replace(/<script[\s\S]*?<\/script>/gi, '');
   // <br> et </p> → newlines
   s = s.replace(/<\/?(br|p|div|li)[^>]*>/gi, '\n');

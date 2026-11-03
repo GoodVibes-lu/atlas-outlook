@@ -582,6 +582,8 @@ export async function fetchQuickReply(args: {
 export async function fetchAutoDraft(args: {
   email: { id: string; subject: string; from: { name: string; email: string }; receivedAt: string; bodyPreview: string };
   fullBody?: string;
+  /** Registre imposé (tu / vous) : celui de la relation, choisi dans le volet. */
+  address?: 'tu' | 'vous';
 }): Promise<{ subject?: string; body?: string } | null> {
   const r = await pluginFetch<{ draft?: { subject?: string; body?: string } }>('POST', 'email/auto-draft', args);
   return r.draft || null;
@@ -658,11 +660,20 @@ export async function creerDossier(args: { mailbox?: string; chemin?: string; pa
 }
 
 /** POST /api/plugin/agent/dossiers/ranger : (crée puis) range le mail ; annulable par actionId. */
-export async function rangerDansDossier(args: { messageId: string; mailbox?: string; dossierId?: string; projetId?: string; creer?: { chemin: string; projetId?: string; mandatId?: string } }): Promise<{ dossier: DossierOutlook; cree: boolean; actionId?: string }> {
+export async function rangerDansDossier(args: { messageId: string; mailbox?: string; dossierId?: string; projetId?: string; creer?: { chemin: string; projetId?: string; mandatId?: string } }): Promise<{ dossier: DossierOutlook; cree: boolean; actionId?: string; projetLie?: ProjetLieRangement; projetsPossibles?: Array<{ id: string; libelle: string }> }> {
   const r = await pluginFetch<any>('POST', 'agent/dossiers/ranger', args);
   invalidateJournee();
-  return { dossier: { id: String(r?.dossier?.id || ''), chemin: String(r?.dossier?.chemin || '') }, cree: r?.cree === true, ...(typeof r?.actionId === 'string' ? { actionId: r.actionId } : {}) };
+  const pl = r?.projetLie;
+  const possibles = Array.isArray(r?.projetsPossibles) ? r.projetsPossibles.filter((x: any) => x && typeof x.id === 'string').map((x: any) => ({ id: String(x.id), libelle: String(x.libelle || '') })) : [];
+  return {
+    dossier: { id: String(r?.dossier?.id || ''), chemin: String(r?.dossier?.chemin || '') }, cree: r?.cree === true, ...(typeof r?.actionId === 'string' ? { actionId: r.actionId } : {}),
+    ...(pl && typeof pl.id === 'string' ? { projetLie: { id: String(pl.id), libelle: String(pl.libelle || ''), deduit: pl.deduit === true, raison: String(pl.raison || '') } } : {}),
+    ...(possibles.length ? { projetsPossibles: possibles } : {}),
+  };
 }
+
+/** Projet auquel le rangement a lié le mail (fiche recZmIQMC736Fy6fb) : `deduit` = choisi par ATLAS d'après le dossier. */
+export interface ProjetLieRangement { id: string; libelle: string; deduit: boolean; raison: string }
 
 export interface OffreFournisseurContexte {
   mailbox: string;

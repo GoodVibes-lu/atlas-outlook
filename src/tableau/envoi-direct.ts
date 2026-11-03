@@ -44,7 +44,7 @@ export type IssueEnvoi = 'envoye' | 'abandonne' | 'erreur';
 /** Prépare, fait confirmer, envoie. Toute erreur est affichée (toast) ; rien ne part sans le clic de confirmation. */
 export async function envoyerDirect(o: EnvoiDirectOptions): Promise<IssueEnvoi> {
   let p: EnvoiPret;
-  try { p = await preparerEnvoi(o.messageId, o.mailbox, o.texte, o.tous === true); }
+  try { p = await preparerEnvoi(o.messageId, o.mailbox, o.texte, o.tous !== false); }
   catch (e) { toast(humanError(e), 'error'); return 'erreur'; }
   if (!p?.pret || !p.brouillonId) { toast('Envoi indisponible : réponds depuis Outlook', 'error'); return 'erreur'; }
   let ok = false;
@@ -71,13 +71,19 @@ export async function envoyerDirect(o: EnvoiDirectOptions): Promise<IssueEnvoi> 
   return 'envoye';
 }
 
+/** Écarts de registre du texte (appel, tu / vous, fin) : affichés avant de confirmer, jamais bloquants. */
+function avertissementCoherence(p: EnvoiPret): string {
+  const xs = (p.coherence || []).filter(Boolean);
+  return xs.length ? `<p class="tb-note"><b>À vérifier :</b> ${xs.map(h).join(' ')}</p>` : '';
+}
+
 /** Confirmation en modale (séance de tri, proposition de RDV) : « Envoyer à X ? » Confirmer / Annuler. */
 export function confirmerParModale(p: EnvoiPret): Promise<boolean> {
   return new Promise(resolve => {
     let v = false;
     const el = document.createElement('div');
     el.className = 'tb-modal';
-    el.innerHTML = `<h3>${h(questionEnvoi(p))}</h3>${p.sujet ? `<p class="tb-note">${h(p.sujet)}</p>` : ''}
+    el.innerHTML = `<h3>${h(questionEnvoi(p))}</h3>${p.sujet ? `<p class="tb-note">${h(p.sujet)}</p>` : ''}${avertissementCoherence(p)}
       <div class="tb-actions"><button type="button" class="tb-btn is-primary" data-ok>Envoyer</button><button type="button" class="tb-btn is-ghost" data-non>Annuler</button></div>
       <p class="tb-note">Part dans quelques secondes : « Annuler » le retient tant qu'il n'est pas parti. Signature ajoutée à l'envoi.</p>`;
     const fermer = ouvrirCouche(el, () => resolve(v));
@@ -90,7 +96,7 @@ export function confirmerParModale(p: EnvoiPret): Promise<boolean> {
 /** Confirmation dans la page (zone de réponse du détail) : même question, boutons sous le texte. */
 export function confirmerDansLaPage(host: HTMLElement, p: EnvoiPret): Promise<boolean> {
   return new Promise(resolve => {
-    host.innerHTML = `<div class="tb-sep"></div><p><b>${h(questionEnvoi(p))}</b></p>
+    host.innerHTML = `<div class="tb-sep"></div><p><b>${h(questionEnvoi(p))}</b></p>${avertissementCoherence(p)}
       <div class="tb-actions"><button type="button" class="tb-btn is-primary" data-ok>Envoyer</button><button type="button" class="tb-btn is-ghost" data-non>Annuler</button></div>
       <p class="tb-note">Part dans quelques secondes : « Annuler » le retient tant qu'il n'est pas parti. Signature ajoutée à l'envoi.</p>`;
     const fin = (v: boolean) => { host.innerHTML = ''; resolve(v); };

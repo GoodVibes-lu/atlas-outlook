@@ -779,7 +779,7 @@ let dernierCompteRefuse = '';
 
 /** Lectures de la liste blanche `/api/plugin/atlas/*` (retentées sur coupure réseau). */
 const ATLAS_READS = new Set([
-  'projets/list', 'projets/extra', 'tiers/list', 'tiers/resolve', 'contacts/list', 'contacts/argo-profile',
+  'projets/list', 'projets/extra', 'tiers/list', 'tiers/resolve', 'contacts/list', 'contacts/argo-profile', 'contacts/registre',
   'employes/list', 'templates/list', 'emails/linked-ids', 'emails/count', 'folder-mapping/get',
   'tags/by-email', 'tags/by-conversation', 'reunion/resoudre', 'reunion/reunion',
 ]);
