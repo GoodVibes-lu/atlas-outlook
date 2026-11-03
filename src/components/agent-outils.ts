@@ -150,7 +150,7 @@ function selectDevisHtml(i: number, a: ActionProposee): string {
       <select class="agent-select" id="act-pj-${i}" data-pj="${i}">${pieces.map(c => opt(c, courantPj)).join('')}</select></div>` : ''}`;
 }
 
-/** Facture hors projet sans règle apprise : le dossier Outlook est à choisir (cadrage du 06/10/2026, corrigé). */
+/** Facture hors projet : le dossier Outlook se choisit à chaque facture, le dernier utilisé pour ce fournisseur est seulement proposé. */
 function choixDossierRequis(a: ActionProposee): boolean {
   return a.type === 'facture-hors-projet' && (a.donnees as any)?.choixDossier === true;
 }
@@ -286,8 +286,8 @@ export async function renderActionsMetier(host: HTMLElement, ctx: { messageId: s
         <div class="agent-carte-choix" data-choix-wrap="${i}" ${choix ? '' : 'hidden'}>${choix ? selectProjetHtml(i, candidats, courant) : ''}</div>
         ${selectDevisHtml(i, a)}
         ${choixDossierRequis(a) ? `<div class="agent-carte-choix" data-dossier-wrap="${i}">
-          <div class="agent-muted">Dossier Outlook : <span data-dossier-choisi="${i}">à choisir</span></div>
-          <button type="button" class="btn btn-secondary agent-btn" data-dossier-ouvrir="${i}">Choisir le dossier…</button>
+          <div class="agent-muted">Dossier Outlook : <span data-dossier-choisi="${i}">${escapeHtml((a.donnees as any)?.dossierPropose?.chemin || 'à choisir')}</span>${(a.donnees as any)?.dossierPropose ? ' (dernier utilisé pour ce fournisseur)' : ''}</div>
+          <button type="button" class="btn btn-secondary agent-btn" data-dossier-ouvrir="${i}">${(a.donnees as any)?.dossierPropose ? 'Changer de dossier…' : 'Choisir le dossier…'}</button>
           <div data-dossier-liste="${i}" hidden></div>
         </div>` : ''}
         <button type="button" class="btn btn-primary btn-block agent-btn" data-exec="${i}">${escapeHtml(a.libelle)}</button>
@@ -348,7 +348,12 @@ export async function renderActionsMetier(host: HTMLElement, ctx: { messageId: s
   });
 
   const dossiersChoisis = new Map<number, { id: string; chemin: string }>();
-  cartes.forEach((a, i) => { if (choixDossierRequis(a)) brancherSelecteurDossier(host, i, ctx.mailbox, dossiersChoisis); });
+  cartes.forEach((a, i) => {
+    if (!choixDossierRequis(a)) return;
+    const propose = (a.donnees as any)?.dossierPropose;
+    if (propose?.id) dossiersChoisis.set(i, { id: propose.id, chemin: propose.chemin });
+    brancherSelecteurDossier(host, i, ctx.mailbox, dossiersChoisis);
+  });
 
   host.querySelectorAll<HTMLButtonElement>('button[data-exec]').forEach(btn => {
     btn.addEventListener('click', async () => {

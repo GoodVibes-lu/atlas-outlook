@@ -491,7 +491,7 @@ export class AgentPanel {
     this.bindPreference(s);
     if (blanc) return;
     this.$('agent-main-action')?.addEventListener('click', () => {
-      if (action) this.runAction(action.type, action.cible?.id, action.cible?.table);
+      if (action) this.runAction(action.type, action.cible?.id, action.cible?.table, action.libelle);
     });
     this.$('agent-more-toggle')?.addEventListener('click', () => this.toggleMore());
   }
@@ -648,8 +648,18 @@ export class AgentPanel {
    * un projet, marquer traité) s'ouvrent dans leur onglet ; les autres ouvrent ATLAS sur le mail
    * avec l'action demandée (comme « ATLAS Assistant »). Rien n'est exécuté sans clic.
    */
-  private runAction(type: string, cible?: string, table?: string): void {
+  private runAction(type: string, cible?: string, table?: string, libelle?: string): void {
     const t = (type || '').toLowerCase();
+    // Facture : le bouton fait ce qu'il annonce. « Importer… » lance le vrai import (l'action peut s'annuler), jamais une simple liaison.
+    if (/factur/.test(`${t} ${(libelle || '').toLowerCase()}`)) {
+      const cartes = this.$('agent-actions-metier');
+      if (cartes && !cartes.hidden) {
+        cartes.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        const importer = [...cartes.querySelectorAll<HTMLButtonElement>('button[data-exec]')].find(b => /import/i.test(b.textContent || ''));
+        if (importer && /import/i.test(libelle || '')) importer.click();
+        return;
+      }
+    }
     if (/(view-projet|voir.?projet)/.test(t) || (cible && /projet/i.test(table || '') && !/(link|lier|cr[ée]er|create)/.test(t))) {
       if (cible) openExternal(lienEcranAtlas('projets', { id: cible }));
       else this.navigate('info');
@@ -659,9 +669,6 @@ export class AgentPanel {
     if (!this.mobile && /(create-projet|creer.?projet|cr[ée]er.?projet)/.test(t)) { this.navigate('create'); return; }
     if (/(mark-handled|traite)/.test(t)) { this.navigate('ia'); return; }
     if (/prospection/.test(t)) { openExternal(lienEcranAtlas('prospection')); return; }
-    // Facture : les actions réelles (imprimer, classer, importer) sont juste en dessous, sans quitter le mail.
-    const cartes = this.$('agent-actions-metier');
-    if (/factur/.test(t) && cartes && !cartes.hidden) { cartes.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
     this.openInAtlas();
   }
 
