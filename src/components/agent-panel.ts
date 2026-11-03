@@ -49,7 +49,8 @@ import { getAllContacts, getAllTiers, getProjetsByClient, fetchContactArgoProfil
 import { lireEtatAgent } from '../api/agent';
 import { fetchVueMail, fetchCorrespondant, vueMemorisee, memoriserVue, type VueMail, type FicheCorrespondant } from '../api/vue-mail';
 import { AtlasError } from '../api/net';
-import { isMobile, openExternal, supportsMailbox, ATLAS_BASE } from '../api/platform';
+import { isMobile, openExternal, supportsMailbox } from '../api/platform';
+import { lienEcranAtlas } from '../api/worker';
 import {
   renderActionsMetier, renderRappels, renderResumeFil, renderQuestion, lienReunion,
   renderTraduction, renderModeles, renderFicheContact, renderDetections, renderPiecesLourdes,
@@ -650,23 +651,23 @@ export class AgentPanel {
   private runAction(type: string, cible?: string, table?: string): void {
     const t = (type || '').toLowerCase();
     if (/(view-projet|voir.?projet)/.test(t) || (cible && /projet/i.test(table || '') && !/(link|lier|cr[ée]er|create)/.test(t))) {
-      if (cible) openExternal(`${ATLAS_BASE}/projet/${encodeURIComponent(cible)}`);
+      if (cible) openExternal(lienEcranAtlas('projets', { id: cible }));
       else this.navigate('info');
       return;
     }
     if (/(link|lier)/.test(t)) { this.navigate('link'); return; }
     if (!this.mobile && /(create-projet|creer.?projet|cr[ée]er.?projet)/.test(t)) { this.navigate('create'); return; }
     if (/(mark-handled|traite)/.test(t)) { this.navigate('ia'); return; }
-    if (/prospection/.test(t)) { openExternal(`${ATLAS_BASE}/prospection`); return; }
-    this.openInAtlas(type, cible);
+    if (/prospection/.test(t)) { openExternal(lienEcranAtlas('prospection')); return; }
+    // Facture : les actions réelles (imprimer, classer, importer) sont juste en dessous, sans quitter le mail.
+    const cartes = this.$('agent-actions-metier');
+    if (/factur/.test(t) && cartes && !cartes.hidden) { cartes.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
+    this.openInAtlas();
   }
 
-  private openInAtlas(action?: string, cible?: string): void {
-    const id = this.item?.messageId || this.item?.itemId || '';
-    let url = `${ATLAS_BASE}/?email=${encodeURIComponent(id)}`;
-    if (action) url += `&action=${encodeURIComponent(action)}`;
-    if (cible) url += `&cible=${encodeURIComponent(cible)}`;
-    openExternal(url);
+  /** Ouvre ce mail dans la boîte d'ATLAS (accueil?mail=<internetMessageId>), qui propose ensuite ses actions. */
+  private openInAtlas(): void {
+    openExternal(lienEcranAtlas('accueil', { mail: this.item?.messageId || '' }));
   }
 
   private emailPayload() {
@@ -963,7 +964,7 @@ export class AgentPanel {
       <button type="button" class="btn btn-secondary btn-block agent-btn" id="agent-corr-open">Ouvrir dans ATLAS</button>
     `;
     this.$('agent-corr-open')?.addEventListener('click', () => {
-      if (n === 1) openExternal(`${ATLAS_BASE}/projet/${encodeURIComponent(f.projetsEnCours[0].id)}`);
+      if (n === 1) openExternal(lienEcranAtlas('projets', { id: f.projetsEnCours[0].id }));
       else this.openInAtlas();
     });
   }
@@ -1026,7 +1027,7 @@ export class AgentPanel {
         <button type="button" class="btn btn-secondary btn-block agent-btn" id="agent-corr-open">Ouvrir dans ATLAS</button>
       `;
       this.$('agent-corr-open')?.addEventListener('click', () => {
-        if (enCours.length === 1) openExternal(`${ATLAS_BASE}/projet/${encodeURIComponent(enCours[0].id)}`);
+        if (enCours.length === 1) openExternal(lienEcranAtlas('projets', { id: enCours[0].id }));
         else this.openInAtlas();
       });
     } catch (e) {

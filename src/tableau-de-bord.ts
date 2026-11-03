@@ -52,7 +52,7 @@ import {
 } from './api/worker';
 import { lireOptionsFenetre, urlFenetreConnexion, type OptionsConnexion } from './api/choix-compte';
 import { brancherSurParent } from './api/dialogue-tableau';
-import { ATLAS_BASE } from './api/platform';
+import { lienEcranAtlas } from './api/worker';
 import { AtlasError, getDiag, humanError } from './api/net';
 import { demarrerTableau } from './tableau/app';
 import { h } from './tableau/ui';
@@ -276,7 +276,7 @@ function renderError(e: unknown): void {
   });
   document.getElementById('tdb-choix')?.addEventListener('click', () => { changerDeCompte(); void start(); });
   document.getElementById('tdb-navigateur')?.addEventListener('click', () => ouvrirDansNavigateur());
-  document.getElementById('tdb-open-atlas')?.addEventListener('click', () => openLink(ATLAS_BASE));
+  document.getElementById('tdb-open-atlas')?.addEventListener('click', () => openLink(lienEcranAtlas('accueil')));
 }
 
 async function start(): Promise<void> {

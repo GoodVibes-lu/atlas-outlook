@@ -54,5 +54,3 @@ export function openExternal(url: string): void {
   window.open(url, '_blank', 'noopener');
 }
 
-/** Adresse de l'application ATLAS (liens « Ouvrir dans ATLAS »). */
-export const ATLAS_BASE = 'https://atlas.vibes.lu';

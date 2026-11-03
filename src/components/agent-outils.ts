@@ -34,8 +34,8 @@ import {
 } from '../api/agent';
 import type { ActionProposee, ActionFaite, CandidatChoix, SourceMail } from '../api/inbox-actions.types';
 import { escapeHtml, dateCourte, openAgentMail } from './agent-lists';
-import { openExternal, ATLAS_BASE } from '../api/platform';
-import { WORKER_BASE } from '../api/worker';
+import { openExternal } from '../api/platform';
+import { lienEcranAtlas, WORKER_BASE } from '../api/worker';
 import { humanError } from '../api/net';
 import { icon } from '../ui/icons';
 import { renderDossierProjet, type CtxDossiers } from './agent-dossiers';
@@ -62,14 +62,14 @@ export function lienAtlasOuvrable(lien: string | undefined | null, repli?: { tab
   if (/^https:\/\//i.test(l)) return l;
   const m = /^atlas:\/\/go\/(.+)$/i.exec(l);
   if (m) return `${WORKER_BASE}/go?to=${encodeURIComponent(m[1])}`;
-  if (l.startsWith('/') && !l.startsWith('//')) return `${ATLAS_BASE}${l}`;
-  if (repli?.id && /projet/i.test(repli.table || '')) return `${ATLAS_BASE}/projet/${encodeURIComponent(repli.id)}`;
+  if (l.startsWith('/') && !l.startsWith('//')) { const [ecran, q] = l.replace(/^\/(\(admin\)\/)?/, '').split('?'); return `${WORKER_BASE}/go?to=${encodeURIComponent(q ? `${ecran}?${q}` : ecran)}`; }
+  if (repli?.id && /projet/i.test(repli.table || '')) return lienEcranAtlas('projets', { id: repli.id });
   return '';
 }
 
 /** Lien ATLAS d'un compte rendu de réunion (écran Réunion ponctuelle, fiche ouverte par id). */
 export function lienReunion(id: string): string {
-  return `${ATLAS_BASE}/reunion-adhoc?id=${encodeURIComponent(id)}`;
+  return lienEcranAtlas('reunion-adhoc', { id });
 }
 
 function nomSource(s: SourceMail): string {

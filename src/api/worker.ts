@@ -37,6 +37,15 @@ export const WORKER_BASE: string = String(
 ).trim().replace(/\/$/, '') || DEFAULT_WORKER_URL;
 setDiagWorkerUrl(WORKER_BASE);
 
+/**
+ * Lien « Ouvrir dans ATLAS » : ATLAS n'a pas d'adresse web, on passe par la page relais du worker, qui ouvre
+ * l'application (`/go?to=<écran>?<paramètres>`, comme les liens des mails internes).
+ */
+export function lienEcranAtlas(ecran: string, params: Record<string, string> = {}): string {
+  const q = Object.entries(params).filter(([, v]) => v).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&');
+  return `${WORKER_BASE}/go?to=${encodeURIComponent(q ? `${ecran}?${q}` : ecran)}`;
+}
+
 /** Anciennes clés de secrets stockées par les versions précédentes du complément. */
 const LEGACY_SECRET_KEYS = ['atlas_addin_anthropic_key', 'atlas_addin_airtable_token'] as const;
 
