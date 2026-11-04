@@ -14,6 +14,8 @@ export interface VuePrete {
   raison?: string;
   delie?: boolean;
   lie?: boolean;
+  /** lie | retenu | propose (worker à jour) : seul `lie` s'affiche « Lié ». */
+  statut?: 'lie' | 'retenu' | 'propose';
   dossier?: { existant: { id: string; chemin: string } | null; propose: string | null } | null;
   auto?: { lie?: boolean; range?: boolean; actionRangementId?: string; categorie?: boolean; motif?: string; at: string };
   autonomie?: { lier: NiveauAutonomie; ranger: NiveauAutonomie; trier: NiveauAutonomie } | null;

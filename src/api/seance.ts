@@ -21,7 +21,7 @@ export interface SeanceAction {
 
 export interface SeanceContexte {
   tiers?: string;
-  projet?: { id: string; libelle: string; statut?: string; dates?: string; echeance?: string };
+  projet?: { id: string; libelle: string; statut?: string; dates?: string; echeance?: string; probable?: boolean };
   offre?: { libelle: string; montant?: string; envoyeeLe?: string; statut?: string; enAttente: boolean };
   impayes: null | Array<{ libelle: string; montant?: string }>;
   dernierEchange?: { sens: 'recu' | 'envoye'; at: string; sujet?: string };

@@ -17,20 +17,21 @@
  * (double verrou, repli jeton de la personne). Erreurs toujours affichées.
  */
 import {
-  fetchEcartContactDevis, rattacherContactDevis, annulerContactDevis, importerLotDossier, fetchProjetDuMail, reclasserMail,
+  fetchEcartContactDevis, rattacherContactDevis, annulerContactDevis, importerLotDossier, reclasserMail,
   fetchPiecesProjet, joindreAuProjet, fetchCreneauxRdv, propositionRdv, preparerTiers, creerTiers, lierProspection, donneesErreur,
   LIBELLES_LIEUX, CHEMIN_PROSPECTION, type LieuRdv, type SaisieTiersOutlook, type PreparationTiers,
 } from '../api/parite';
 import { annulerAction, estVerrouFerme, type DossierOutlook } from '../api/agent';
 import { getAllProjets } from '../api/airtable';
 import { rangerMail, renderDossierProjet, type CtxDossiers } from './agent-dossiers';
+import { lireProjetDuMail, paramsMailCourant, statutDuProjet } from '../api/vue-mail';
 import { escapeHtml } from '../utils/html';
 import { humanError } from '../api/net';
 import { icon } from '../ui/icons';
 
 const erreur = (quoi: string, e: unknown) => `<p class="agent-error" role="alert">${escapeHtml(quoi)} : ${escapeHtml(humanError(e))}</p>`;
 const chargement = (t: string) => `<div class="agent-loading"><div class="spinner"></div><span>${escapeHtml(t)}</span></div>`;
-const verrouHtml = '<p class="agent-error" role="alert">L\'agent n\'écrit pas encore dans cette boîte (double verrou fermé) : rien n\'a été déplacé.</p>';
+const verrouHtml = '<p class="agent-error" role="alert">ATLAS n\'a pas le droit d\'écrire dans cette boîte : rien n\'a été déplacé.</p>';
 
 /** Projets actifs (liste ATLAS) en options de <select>. */
 async function optionsProjets(selectionne?: string | null, exclu?: string): Promise<string> {
@@ -113,15 +114,20 @@ export async function renderReclasser(host: HTMLElement, ctx: CtxDossiers): Prom
   host.hidden = false;
   host.innerHTML = chargement('Projet du mail…');
   let actuel: { id: string; libelle: string } | null = null;
-  try { actuel = await fetchProjetDuMail(ctx.messageId, ctx.mailbox || undefined); }
+  // Lecture unique : on ne reclasse que depuis un projet lié ou retenu, jamais depuis une proposition.
+  try {
+    const courant = paramsMailCourant();
+    const lu = await lireProjetDuMail(courant?.messageId === ctx.messageId ? courant : { messageId: ctx.messageId, ...(ctx.mailbox ? { mailbox: ctx.mailbox } : {}) });
+    actuel = lu && statutDuProjet(lu) !== 'propose' ? { id: lu.id, libelle: lu.libelle } : null;
+  }
   catch (e) { if (host.isConnected) host.innerHTML = erreur('Projet du mail indisponible', e); return; }
   if (!host.isConnected) return;
-  if (!actuel) { host.innerHTML = '<p class="agent-muted">Ce mail n\'est rattaché à aucun projet : utilise « Lier » (ou « Rattacher à un projet ») pour le rattacher.</p>'; return; }
+  if (!actuel) { host.innerHTML = '<p class="agent-muted">Ce mail n\'est rattaché à aucun projet : utilise l\'onglet « Lier ».</p>'; return; }
   const de = actuel;
   host.innerHTML = `<div class="agent-carte"><div class="agent-carte-apercu">Rattaché à <strong>${escapeHtml(de.libelle)}</strong></div>
-    <label class="agent-muted" for="rc-projet">Reclasser vers</label>
+    <label class="agent-muted" for="rc-projet">Déplacer vers</label>
     <select class="agent-select" id="rc-projet"><option value="">Chargement des projets…</option></select>
-    <button type="button" class="btn btn-primary btn-block agent-btn" data-go disabled>Reclasser</button>
+    <button type="button" class="btn btn-primary btn-block agent-btn" data-go disabled>Déplacer vers ce projet</button>
     <div data-res hidden></div></div>`;
   const sel = host.querySelector<HTMLSelectElement>('#rc-projet')!;
   const go = host.querySelector<HTMLButtonElement>('[data-go]')!;
@@ -140,12 +146,12 @@ export async function renderReclasser(host: HTMLElement, ctx: CtxDossiers): Prom
       let note = '';
       if (r.deplacer === 'ranger' && r.dossierVers) {
         try { rangement = await rangerMail(ctx, { dossier: r.dossierVers, projetId: vers }); }
-        catch (e) { note = estVerrouFerme(e) ? 'Mail laissé dans le dossier de l\'ancien projet (double verrou fermé).' : `Mail non déplacé : ${humanError(e)}`; }
+        catch (e) { note = estVerrouFerme(e) ? 'Mail laissé dans le dossier de l\'ancien projet : ATLAS n\'a pas le droit d\'écrire dans cette boîte.' : `Mail non déplacé : ${humanError(e)}`; }
       }
-      host.innerHTML = `<div class="agent-fait" role="status"><span>${icon('check-circle', 14)} Reclassé vers ${escapeHtml(versLib)}${r.delies ? ` (délié de ${escapeHtml(de.libelle)})` : ''}${rangement ? ` · rangé dans « ${escapeHtml(rangement.chemin)} »` : ''}</span>
+      host.innerHTML = `<div class="agent-fait" role="status"><span>${icon('check-circle', 14)} Déplacé vers ${escapeHtml(versLib)}${r.delies ? ` (délié de ${escapeHtml(de.libelle)})` : ''}${rangement ? ` · rangé dans « ${escapeHtml(rangement.chemin)} »` : ''}</span>
         ${note ? `<span class="agent-muted">${escapeHtml(note)}</span>` : ''}
         <span class="agent-fait-btns"><button type="button" class="btn btn-secondary agent-btn" data-annuler>Annuler</button></span></div><div data-dossier hidden></div>`;
-      ctx.onInfo?.(`Reclassé vers ${versLib}`, 'success');
+      ctx.onInfo?.(`Déplacé vers ${versLib}`, 'success');
       // Mail dans le dossier de A et B sans dossier : « Créer le dossier et ranger » au nommage ATLAS.
       if (r.deplacer === 'creer') void renderDossierProjet(host.querySelector<HTMLElement>('[data-dossier]')!, { ...ctx, projetId: vers, propose: r.dossierACreer || '' });
       host.querySelector<HTMLButtonElement>('[data-annuler]')!.addEventListener('click', async ev => {
@@ -155,10 +161,10 @@ export async function renderReclasser(host: HTMLElement, ctx: CtxDossiers): Prom
           if (rangement?.actionId) await annulerAction(rangement.actionId);
           await reclasserMail({ messageId: ctx.messageId, mailbox: ctx.mailbox || undefined, deProjetId: vers, versProjetId: de.id, deplacer: false });
           a.replaceWith(Object.assign(document.createElement('span'), { className: 'agent-muted', textContent: `Annulé : de nouveau rattaché à ${de.libelle}` }));
-          ctx.onInfo?.('Reclassement annulé', 'success');
+          ctx.onInfo?.('Annulé', 'success');
         } catch (e) { a.disabled = false; ctx.onInfo?.(`Annulation impossible : ${humanError(e)}`, 'error'); }
       });
-    } catch (e) { go.disabled = false; res.hidden = false; res.innerHTML = erreur('Reclassement impossible', e); }
+    } catch (e) { go.disabled = false; res.hidden = false; res.innerHTML = erreur('Déplacement impossible', e); }
   });
 }
 
@@ -202,7 +208,7 @@ export async function renderPiecesProjet(host: HTMLElement, ctx: CtxDossiers): P
  * `repondre(html)` : réponse préremplie (volet du mail) ; `deposer(texte)` : brouillon de réponse
  * (tableau de bord). Rien n'est envoyé.
  */
-export function renderRdv(host: HTMLElement, ctx: CtxDossiers & { repondre?: (html: string) => void; deposer?: (texte: string) => Promise<void> }): void {
+export function renderRdv(host: HTMLElement, ctx: CtxDossiers & { repondre?: (html: string) => void; deposer?: (texte: string) => Promise<void>; libelleDeposer?: string }): void {
   host.hidden = false;
   let lieu: LieuRdv = 'teams';
   let duree = 60;
@@ -212,7 +218,7 @@ export function renderRdv(host: HTMLElement, ctx: CtxDossiers & { repondre?: (ht
     <label class="agent-muted" for="rdv-duree">Durée</label>
     <select class="agent-select" id="rdv-duree">${[30, 45, 60, 90].map(d => `<option value="${d}" ${d === duree ? 'selected' : ''}>${d} min</option>`).join('')}</select>
     <div data-creneaux>${chargement('Créneaux libres de l\'agenda…')}</div>
-    <button type="button" class="btn btn-primary btn-block agent-btn" data-go disabled>${icon('calendar-plus', 14)}${ctx.repondre ? 'Proposer dans la réponse' : 'Déposer la proposition en brouillon'}</button>
+    <button type="button" class="btn btn-primary btn-block agent-btn" data-go disabled>${icon('calendar-plus', 14)}${ctx.repondre ? 'Proposer dans la réponse' : ctx.libelleDeposer || (ctx.deposer ? 'Déposer la proposition en brouillon' : 'Préparer le texte de la proposition')}</button>
     <div data-res hidden></div></div>`;
   const zone = host.querySelector<HTMLElement>('[data-creneaux]')!;
   const go = host.querySelector<HTMLButtonElement>('[data-go]')!;
@@ -346,48 +352,64 @@ export function renderProspection(host: HTMLElement, ctx: CtxDossiers): void {
   b.addEventListener('click', async () => {
     b.disabled = true; b.textContent = 'En cours…';
     res.hidden = true;
+    let l: Awaited<ReturnType<typeof lierProspection>>;
     try {
       // 1) comme l'Inbox : mail rattaché au contact de l'expéditeur, suivi « Email », pipeline « Contacté ».
-      const l = await lierProspection(ctx.messageId, ctx.mailbox || undefined);
+      l = await lierProspection(ctx.messageId, ctx.mailbox || undefined);
+    } catch (e) {
+      b.disabled = false; b.textContent = 'Déplacer vers Prospection';
+      res.hidden = false;
+      res.innerHTML = estVerrouFerme(e) ? verrouHtml : erreur('Rien n\'a été fait', e);
+      return;
+    }
+    // Ce qui est déjà fait est dit, même si le rangement échoue ensuite.
+    const lien = l.contact ? `Lié à ${escapeHtml(l.contact.nom)}${l.contact.tiers ? ` (${escapeHtml(l.contact.tiers)})` : ''}, suivi de prospection noté.` : 'Expéditeur inconnu d\'ATLAS : aucun contact rattaché (crée-le pour suivre la prospection).';
+    try {
       // 2) rangé dans « Prospection » sous la boîte de réception (créé s'il manque), annulable.
       const r = await rangerMail(ctx, { creer: { chemin: l.chemin || CHEMIN_PROSPECTION } });
-      host.innerHTML = `<div class="agent-fait" role="status"><span>${icon('check-circle', 14)} ${l.contact ? `Lié à ${escapeHtml(l.contact.nom)}${l.contact.tiers ? ` (${escapeHtml(l.contact.tiers)})` : ''} et d` : 'D'}éplacé dans « ${escapeHtml(r.chemin)} »</span>
-        ${l.contact ? '' : '<span class="agent-muted">Expéditeur inconnu d\'ATLAS : aucun contact rattaché (crée-le pour suivre la prospection).</span>'}
-        ${r.actionId ? '<span class="agent-fait-btns"><button type="button" class="btn btn-secondary agent-btn" data-annuler>Annuler le déplacement</button></span>' : ''}</div>`;
+      host.innerHTML = `<div class="agent-fait" role="status"><span>${icon('check-circle', 14)} Déplacé dans « ${escapeHtml(r.chemin)} »</span>
+        <span class="agent-muted">${lien}</span>
+        ${r.actionId ? '<span class="agent-fait-btns"><button type="button" class="btn btn-secondary agent-btn" data-annuler>Remettre le mail à sa place</button></span>' : ''}</div>`;
       ctx.onInfo?.('Mail déplacé vers Prospection', 'success');
       host.querySelector<HTMLButtonElement>('[data-annuler]')?.addEventListener('click', async ev => {
         const a = ev.currentTarget as HTMLButtonElement;
         a.disabled = true;
-        try { await annulerAction(r.actionId!); a.replaceWith(Object.assign(document.createElement('span'), { className: 'agent-muted', textContent: 'Annulé : mail remis à sa place' })); }
+        try { await annulerAction(r.actionId!); a.replaceWith(Object.assign(document.createElement('span'), { className: 'agent-muted', textContent: `Mail remis à sa place.${l.contact ? ' Le suivi de prospection reste noté dans ATLAS.' : ''}` })); }
         catch (e) { a.disabled = false; ctx.onInfo?.(`Annulation impossible : ${humanError(e)}`, 'error'); }
       });
     } catch (e) {
-      b.disabled = false; b.textContent = 'Déplacer vers Prospection';
-      res.hidden = false;
-      res.innerHTML = estVerrouFerme(e) ? verrouHtml : erreur('Déplacement impossible', e);
+      host.innerHTML = `<div class="agent-avertissements" role="status"><p>${lien}</p>${estVerrouFerme(e) ? verrouHtml : erreur('Mail non déplacé', e)}</div>`;
     }
   });
 }
 
 // ── Bloc « Plus d'actions » (volet du mail et tableau de bord) ──────────────────
 
+export type ClePlus = 'reclasser' | 'pieces' | 'rdv' | 'tiers' | 'prospection';
+
 export interface CtxPlus extends CtxDossiers {
   repondre?: (html: string) => void;
   deposer?: (texte: string) => Promise<void>;
+  /** Libellé réel du bouton de la proposition de RDV quand `deposer` envoie (boîte personnelle du tableau). */
+  libelleDeposer?: string;
+  titre?: string;
+  /** Sections qui se prêtent à ce mail ; absent : toutes. */
+  visibles?: (cle: ClePlus) => boolean;
   prefillTiers?: { nom?: string; email?: string; contactPrenom?: string; contactNom?: string; contactEmail?: string };
 }
 
 /** Boutons qui ouvrent chaque carte à la demande (rien n'est chargé tant qu'on n'ouvre pas). */
 export function renderPlusActions(host: HTMLElement, ctx: CtxPlus): void {
-  host.hidden = false;
-  const items: Array<{ cle: string; libelle: string; ic: string; rendre: (z: HTMLElement) => void }> = [
-    { cle: 'reclasser', libelle: 'Reclasser vers un autre projet', ic: 'folder-move', rendre: z => void renderReclasser(z, ctx) },
-    { cle: 'pieces', libelle: 'Pièces jointes → projet', ic: 'paperclip', rendre: z => void renderPiecesProjet(z, ctx) },
-    { cle: 'rdv', libelle: 'Proposer un RDV', ic: 'calendar-plus', rendre: z => renderRdv(z, ctx) },
-    { cle: 'tiers', libelle: 'Créer un tiers', ic: 'building', rendre: z => renderCreerTiers(z, { ...ctx, prefill: ctx.prefillTiers }) },
+  const tous: Array<{ cle: ClePlus; libelle: string; ic: string; rendre: (z: HTMLElement) => void }> = [
+    { cle: 'reclasser', libelle: 'Déplacer vers un autre projet', ic: 'folder-move', rendre: z => void renderReclasser(z, ctx) },
+    { cle: 'pieces', libelle: 'Attacher les pièces jointes au projet', ic: 'paperclip', rendre: z => void renderPiecesProjet(z, ctx) },
+    { cle: 'rdv', libelle: 'Proposer un rendez-vous', ic: 'calendar-plus', rendre: z => renderRdv(z, ctx) },
+    { cle: 'tiers', libelle: 'Créer une fiche tiers', ic: 'building', rendre: z => renderCreerTiers(z, { ...ctx, prefill: ctx.prefillTiers }) },
     { cle: 'prospection', libelle: 'Déplacer vers Prospection', ic: 'inbox', rendre: z => renderProspection(z, ctx) },
   ];
-  host.innerHTML = `<div class="agent-section-title">Comme dans l'Inbox ATLAS</div>${items.map(i => `
+  const items = tous.filter(i => !ctx.visibles || ctx.visibles(i.cle));
+  host.hidden = !items.length;
+  host.innerHTML = `${ctx.titre ? `<div class="agent-section-title">${escapeHtml(ctx.titre)}</div>` : ''}${items.map(i => `
     <button type="button" class="btn btn-secondary btn-block agent-btn" data-ouvrir="${i.cle}" aria-expanded="false">${icon(i.ic, 14)}${escapeHtml(i.libelle)}</button>
     <div data-zone="${i.cle}" hidden></div>`).join('')}`;
   for (const i of items) {

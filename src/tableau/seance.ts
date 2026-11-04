@@ -159,7 +159,7 @@ export function ouvrirSeance(opts: OptionsSeance): void {
     const x = c.contexte;
     const lignes: string[] = [];
     if (x.tiers) lignes.push(`<div class="tb-seance-ctx-l"><span>Client</span><b>${h(x.tiers)}</b></div>`);
-    if (x.projet) lignes.push(`<div class="tb-seance-ctx-l"><span>Projet</span><b>${h(x.projet.libelle)}</b>${x.projet.statut ? `<em>${h(x.projet.statut)}</em>` : ''}${x.projet.dates ? `<em>${h(x.projet.dates)}</em>` : ''}</div>`);
+    if (x.projet) lignes.push(`<div class="tb-seance-ctx-l"><span>${x.projet.probable ? 'Projet probable' : 'Projet'}</span><b>${h(x.projet.libelle)}</b>${x.projet.statut ? `<em>${h(x.projet.statut)}</em>` : ''}${x.projet.dates ? `<em>${h(x.projet.dates)}</em>` : ''}</div>`);
     if (x.offre) lignes.push(`<div class="tb-seance-ctx-l"><span>Dernière offre</span><b>${h(x.offre.libelle)}</b>${x.offre.montant ? `<em>${h(x.offre.montant)}</em>` : ''}${x.offre.envoyeeLe ? `<em>envoyée le ${h(jourFr(x.offre.envoyeeLe))}</em>` : ''}${x.offre.enAttente ? '<em class="is-warn">en attente de décision</em>' : x.offre.statut ? `<em>${h(x.offre.statut)}</em>` : ''}</div>`);
     lignes.push(`<div class="tb-seance-ctx-l"><span>Impayés</span>${x.impayes == null ? '<em>non disponible dans ATLAS</em>' : x.impayes.length ? x.impayes.map(f => `<b>${h(f.libelle)}</b>${f.montant ? `<em>${h(f.montant)}</em>` : ''}`).join('') : '<em>aucun</em>'}</div>`);
     if (x.dernierEchange) lignes.push(`<div class="tb-seance-ctx-l"><span>Dernier échange</span><b>${x.dernierEchange.sens === 'envoye' ? 'Tu as écrit' : 'Reçu'} ${h(ilYA(x.dernierEchange.at, Date.now()))}</b>${x.dernierEchange.sujet ? `<em>${h(x.dernierEchange.sujet)}</em>` : ''}</div>`);
@@ -384,8 +384,8 @@ export function ouvrirSeance(opts: OptionsSeance): void {
         <div class="tb-seance-touches">
           ${risque
             ? `<button type="button" class="tb-btn" data-alt="ouvrir">${icon('external', 14)}Vérifier dans Outlook</button><button type="button" class="tb-btn" data-alt="plus-tard">${icon('clock', 14)}Plus tard (demain)</button><button type="button" class="tb-btn is-ghost" data-k="Escape"><span class="tb-kbd">Échap</span>Passer</button>`
-            : `<button type="button" class="tb-btn" data-k="1"><span class="tb-kbd">1</span>Répondre</button>
-               <button type="button" class="tb-btn" data-k="2"><span class="tb-kbd">2</span>Confier</button>
+            : `${[rec, ...c.alternatives].some(x => x?.type === 'repondre') ? '<button type="button" class="tb-btn" data-k="1"><span class="tb-kbd">1</span>Répondre</button>' : ''}
+               ${[rec, ...c.alternatives].some(x => x?.type === 'confier') ? '<button type="button" class="tb-btn" data-k="2"><span class="tb-kbd">2</span>Confier</button>' : ''}
                <button type="button" class="tb-btn" data-k="3"><span class="tb-kbd">3</span>Plus tard</button>
                <button type="button" class="tb-btn" data-k="4"><span class="tb-kbd">4</span>Autre</button>
                <button type="button" class="tb-btn is-ghost" data-k="Escape"><span class="tb-kbd">Échap</span>Passer</button>`}
@@ -451,7 +451,7 @@ export function ouvrirSeance(opts: OptionsSeance): void {
       <div class="tb-seance-fin tb-panel is-raised">
         <div class="tb-h">${n != null && n <= obj ? 'Objectif atteint' : 'Séance terminée'}</div>
         <p>${traites} mail${traites > 1 ? 's' : ''} trié${traites > 1 ? 's' : ''} en ${minutesLisibles(Date.now() - debut)}.${n != null ? ` Il reste ${n} mail${n > 1 ? 's' : ''} dans la boîte de réception${n > obj ? ` (objectif ${obj})` : ''}.` : ''}</p>
-        <p class="tb-note">Les mails mis de côté ou confiés reviennent d'eux-mêmes s'ils n'ont pas bougé.</p>
+        <p class="tb-note">Les mails remis à plus tard ou confiés reviennent d'eux-mêmes s'ils n'ont pas bougé.</p>
         <div class="tb-actions"><button type="button" class="tb-btn is-primary" id="sc-relire">Relire la boîte</button><button type="button" class="tb-btn" id="sc-fermer">Fermer</button></div>
       </div>`;
     root.querySelector('#sc-relire')?.addEventListener('click', () => void charger(true));
@@ -576,7 +576,7 @@ export function ouvrirSeance(opts: OptionsSeance): void {
           const q = quand || String(a.donnees?.quand || 'demain');
           await mettrePlusTard(c.messageId, q);
           annuler = async () => { await retirerPlusTard(c.messageId); };
-          message = `De côté jusqu'à ${q === 'lundi' ? 'lundi' : 'demain'}`;
+          message = `Plus tard : jusqu'à ${q === 'lundi' ? 'lundi' : 'demain'}`;
           break;
         }
       }
@@ -652,7 +652,7 @@ export function ouvrirSeance(opts: OptionsSeance): void {
       noterDecisionSeance(c.recommandee?.cle ?? null, 'plus-tard', false, c.patron);
       pile.push({ carte: c, index: i, recommandee: c.recommandee?.cle ?? null, faite: 'plus-tard', annuler, sortie: false, ...(c.patron ? { patron: c.patron } : {}) });
       traites++;
-      toast(`De côté : revient ${libelle.charAt(0).toLowerCase()}${libelle.slice(1)}${r.attente ? ` (${r.attente.toLowerCase()})` : ''}`, 'success', () => void defaire());
+      toast(`Plus tard : revient ${libelle.charAt(0).toLowerCase()}${libelle.slice(1)}${r.attente ? ` (${r.attente.toLowerCase()})` : ''}`, 'success', () => void defaire());
       suivante(false);
     } catch (e) {
       toast(humanError(e), 'error');

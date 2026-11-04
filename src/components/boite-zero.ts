@@ -41,7 +41,11 @@ export function soirDeSemaine(now = new Date()): boolean {
 export async function renderBoiteZero(host: HTMLElement, o: { style: 'volet' | 'tableau'; onInfo: InfoFn; onChange?: () => void }): Promise<void> {
   const c = CLASSES[o.style];
   let b: BoiteZero;
-  try { b = await fetchBoiteZero(); } catch { host.hidden = true; return; }
+  try { b = await fetchBoiteZero(); }
+  catch (e) {
+    if (host.isConnected) { host.hidden = false; host.innerHTML = `<p class="${c.note}">Boîte zéro indisponible ce soir : ${escapeHtml(humanError(e))}</p>`; }
+    return;
+  }
   if (!host.isConnected) return;
   const lignes = lignesPlan(b);
   const dernier = b.dernier;

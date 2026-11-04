@@ -21,11 +21,13 @@ import { getEmailTemplates, fetchContactArgoProfile } from '../api/airtable';
 import { getSalutation, getClosing, adaptEmailBody, analyzeReceivedEmail, generateQuickReplies, generateFreeReply, fetchRegistreContact, type CibleReponse, type RegistreContact } from '../api/argo';
 import type { EmailTemplate, ArgoProfile } from '../types';
 import { showToast } from '../taskpane';
-import { supportsMailbox } from '../api/platform';
+import { isMobile, supportsMailbox } from '../api/platform';
 import { renderModeles, renderPiecesLourdes, type DepotCtx } from './agent-outils';
 import { brancherBoutonRegistre, type BoutonRegistre } from './bouton-registre';
 import { autresParticipants, monAdresse, ouvrirReponse, type Participant } from '../api/repondre';
 import { convertToRestId } from '../api/graph';
+import { lireVueMail, paramsMailCourant } from '../api/vue-mail';
+import { renderReponsePrete } from './reponse-prete';
 import { escapeHtml, escapeError, sanitizeHtml } from '../utils/html';
 import { humanError } from '../api/net';
 import { icon } from '../ui/icons';
@@ -53,11 +55,35 @@ export class ComposePanel {
     this.render();
     this.loadContext();
     this.renderOutilsAgent();
+    if (this.isReply) void this.afficherReponsePrete();
+  }
+
+  /** La réponse que l'agent a préparée (celle de ton dossier Brouillons) : ici aussi, en tête de l'onglet. */
+  private async afficherReponsePrete(): Promise<void> {
+    const host = document.getElementById('agent-reponse-prete');
+    const p = paramsMailCourant();
+    if (!host || !p) return;
+    try {
+      const v = await lireVueMail(p);
+      if (!v.reponse) return;
+      const item = Office.context.mailbox?.item;
+      renderReponsePrete(host, v.reponse, [], {
+        messageId: p.messageId, mailbox: String(v.etat?.data?.mailbox || ''), mobile: isMobile(),
+        onInfo: (m, k) => showToast(m, k === 'error' ? 'error' : k === 'success' ? 'success' : 'info'),
+        contactEmail: p.from,
+        autres: (() => { try { return autresParticipants(item, monAdresse()).length; } catch { return 0; } })(),
+        ...(isMobile() ? {} : { ouvrirDansOutlook: (texte: string, tous?: boolean) => {
+          const html = texte.split(/\n{2,}/).map(t => `<p>${escapeHtml(t).replace(/\n/g, '<br/>')}</p>`).join('');
+          try { ouvrirReponse(item, html, tous); } catch { showToast('Réponse préremplie impossible ici : copie le texte.', 'error'); }
+        } }),
+      });
+    } catch (e) { console.warn('[ComposePanel] réponse prête illisible :', e); }
   }
 
   private render(): void {
     this.container.innerHTML = `
       <div class="panel-scroll stack">
+        ${this.isReply ? '<section id="agent-reponse-prete" class="agent-section" hidden></section>' : ''}
         <section class="section" aria-labelledby="cp-h-dest">
           <h2 class="section-heading" id="cp-h-dest">${this.isReply ? 'Tu réponds à' : 'Destinataire'}</h2>
           <div id="recipient-info" class="email-card">${inlineLoadingHtml('Lecture du destinataire…')}</div>
@@ -82,7 +108,7 @@ export class ComposePanel {
         <section id="free-reply-section" class="section" aria-labelledby="cp-h-free">
           <h2 class="section-heading" id="cp-h-free">Dis à ARGO quoi répondre</h2>
           <textarea class="form-input" id="free-reply-instruction" rows="3" aria-labelledby="cp-h-free" placeholder="En quelques mots : « décline, trop cher, on verra l'an prochain » ou « confirme et propose mardi 10 h ». Vide : réponse polie d'attente."></textarea>
-          <p class="help" id="free-reply-registre-note">Langue reprise du mail reçu ; tu ou vous selon ta façon d'écrire à cette personne. La signature est ajoutée par Exclaimer.</p>
+          <p class="help" id="free-reply-registre-note">Langue reprise du mail reçu ; tu ou vous selon ta façon d'écrire à cette personne. La signature est ajoutée à l'envoi.</p>
           <button type="button" class="btn btn-argo btn-block" id="free-reply-btn">${icon('bolt', 14)}<span>Rédiger avec ARGO</span><span class="argo-tag" aria-hidden="true">IA</span></button>
           <div id="free-reply-preview" class="stack-sm" style="display:none;">
             <p class="eyebrow">Aperçu, modifiable</p>
@@ -146,7 +172,7 @@ export class ComposePanel {
         apres: (vers) => {
           this.registreChoisi = vers;
           const note = document.getElementById('free-reply-registre-note');
-          if (note) note.textContent = `${vers === 'tu' ? 'Tutoiement' : 'Vouvoiement'} choisi pour cette réponse. La signature est ajoutée par Exclaimer.`;
+          if (note) note.textContent = `${vers === 'tu' ? 'Tutoiement' : 'Vouvoiement'} choisi pour cette réponse. La signature est ajoutée à l'envoi.`;
         },
       });
     }
@@ -323,7 +349,7 @@ export class ComposePanel {
       this.argoProfile = profil;
       this.registre = registre;
       const note = document.getElementById('free-reply-registre-note');
-      if (note && registre?.explication && !this.registreChoisi) note.textContent = `${registre.explication} La signature est ajoutée par Exclaimer.`;
+      if (note && registre?.explication && !this.registreChoisi) note.textContent = `${registre.explication} La signature est ajoutée à l'envoi.`;
       if (this.selectedTemplate) this.updatePreview();
       if (this.argoProfile) {
         const profileSection = document.getElementById('argo-profile-section')!;

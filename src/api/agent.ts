@@ -109,6 +109,14 @@ export function invalidateJournee(): void {
  * affiche tout de suite à l'ouverture du panneau, avant même la connexion, puis se met à jour.
  */
 const CLE_JOURNEE = 'atlas_addin_journee';
+// Toute écriture réussie (api/worker.ts) : compteurs oubliés, en mémoire et sur le poste.
+if (typeof window !== 'undefined') {
+  window.addEventListener('atlas:mail-modifie', () => {
+    journeeCache = null;
+    journeeInFlight = null;
+    try { localStorage.removeItem(CLE_JOURNEE); } catch { /* stockage indisponible */ }
+  });
+}
 export function journeeMemorisee(): AgentJournee | null {
   try {
     const x = JSON.parse(localStorage.getItem(CLE_JOURNEE) || 'null');

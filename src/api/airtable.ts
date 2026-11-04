@@ -21,6 +21,11 @@ function isUnreachable(e: unknown): boolean {
 const cache = new Map<string, { data: unknown; ts: number }>();
 const CACHE_TTL = 5 * 60 * 1000; // 5 min
 
+// Toute écriture réussie (api/worker.ts) : les listes de mails liés sont relues.
+if (typeof window !== 'undefined') {
+  window.addEventListener('atlas:mail-modifie', () => { cache.delete('linkedIds'); cache.delete('convIds'); });
+}
+
 function getCached<T>(key: string): T | null {
   const c = cache.get(key);
   if (c && Date.now() - c.ts < CACHE_TTL) return c.data as T;
@@ -135,6 +140,20 @@ export async function linkEmailToProject(
     tiersRecordId,
     prive: !!options?.prive,
   });
+  cache.delete('linkedIds');
+  cache.delete('convIds');
+  return r.id;
+}
+
+/** Lier à un client seul : refusé (erreur levée) si l'écriture n'a pas eu lieu. */
+export async function linkEmailToTiers(
+  email: MailMessageFull,
+  tiersRecordId: string,
+  linkedByName: string,
+  direction: 'reçu' | 'envoyé' = 'reçu',
+  options?: { prive?: boolean; privePar?: string },
+): Promise<string> {
+  const r = await callAtlasWorker<{ id: string }>('emails/link-tiers', { email: mailPayload(email), tiersRecordId, linkedByName, direction, prive: !!options?.prive });
   cache.delete('linkedIds');
   cache.delete('convIds');
   return r.id;
@@ -345,10 +364,10 @@ export async function upsertEmailTag(input: {
 }
 
 /** Corrige la catégorie d'un tag (apprentissage). */
-export async function correctTagCategory(tagRecordId: string, newCategory: string): Promise<boolean> {
+export async function correctTagCategory(tagRecordId: string, newCategory: string, messageId?: string): Promise<boolean> {
   if (!tagRecordId || !newCategory) return false;
   try {
-    await callAtlasWorker('tags/category', { tagId: tagRecordId, category: newCategory });
+    await callAtlasWorker('tags/category', { tagId: tagRecordId, category: newCategory, ...(messageId ? { messageId } : {}) });
     return true;
   } catch (e) { console.warn('[addin] correctTagCategory failed:', e); return false; }
 }

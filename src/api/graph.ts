@@ -4,7 +4,6 @@
  */
 
 import type { MailMessageFull, MailAttachment } from '../types';
-import { readGraphToken } from './roaming-storage';
 import { AtlasError, outlookFetch, outlookHttpError } from './net';
 import { parcourirArborescence, estBoiteDeReception, normNom, type DossierArbre, type PageDossiers } from '../shared/mail-folder-tree';
 
@@ -13,8 +12,7 @@ const GRAPH_URL = 'https://graph.microsoft.com/v1.0';
 // ── Token + API Base Management ──
 //
 // Historique : le complément lisait la boîte avec le jeton de rappel d'Office.js (API REST d'Outlook)
-// ou un jeton SSO. Microsoft les a coupés (cf. getApiContext) ; seul le jeton Graph collé à la main
-// (Réglages) reste utilisable ici. Le reste passe par le worker.
+// ou un jeton SSO. Microsoft les a coupés (cf. getApiContext) : tout passe par le worker.
 
 let cachedToken: string | null = null;
 let cachedBase: string | null = null;
@@ -39,16 +37,8 @@ export async function getApiContext(): Promise<ApiContext> {
   if (cachedToken && cachedBase && Date.now() < tokenExpiry) {
     return { token: cachedToken, base: cachedBase };
   }
-  const stored = readGraphToken();
-  if (stored) {
-    console.info('[Mailbox API] using localStorage Graph token');
-    cachedToken = stored;
-    cachedBase = GRAPH_URL;
-    tokenExpiry = Date.now() + 30 * 60 * 1000;
-    return { token: stored, base: GRAPH_URL };
-  }
   throw new AtlasError('session', 'Outlook ne donne plus à ATLAS l\'accès direct à ta boîte : cette action passe par ATLAS.', {
-    service: 'outlook', route: 'jeton boîte', detail: 'accès direct à la boîte coupé par Microsoft ; aucun jeton collé',
+    service: 'outlook', route: 'jeton boîte', detail: 'accès direct à la boîte coupé par Microsoft',
   });
 }
 

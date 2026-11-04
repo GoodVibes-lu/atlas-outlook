@@ -218,7 +218,7 @@ export async function renderJournal(host: HTMLElement, opts: { limite?: number; 
   }
   if (!host.isConnected) return;
   if (!actions.length) {
-    host.innerHTML = '<p class="agent-muted">L\'agent n\'a encore rien fait (en mode à blanc, il observe sans agir).</p>';
+    host.innerHTML = '<p class="agent-muted">L\'agent n\'a encore rien fait sur ce mail.</p>';
     return;
   }
   host.innerHTML = `

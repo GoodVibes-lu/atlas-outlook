@@ -30,7 +30,7 @@
 }
 
 body.tb { background: var(--bg); min-width: 0; font-size: 13.5px; }
-.tb-app { display: grid; grid-template-rows: auto auto 1fr; height: 100vh; min-height: 0; }
+.tb-app { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto 1fr; height: 100vh; min-height: 0; }
 
 /* ── Barre du haut ── */
 .tb-top {

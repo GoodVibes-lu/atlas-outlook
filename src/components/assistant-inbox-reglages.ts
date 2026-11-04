@@ -27,7 +27,7 @@ export function monterReglagesAssistant(host: HTMLElement): void {
       <div class="tool-row">
         <div class="tool-row-icon">${icon('clock', 18)}</div>
         <div class="tool-row-body">
-          <p class="tool-row-title">Mode concentration</p>
+          <p class="tool-row-title">Concentration</p>
           <p class="help">Les mails non urgents arrivent à heures fixes. Clients actifs, direction, alertes de sécurité et urgences passent toujours.${observation ? ' Tant que l\'agent observe, rien ne bouge dans Outlook : la séance de tri et les vues ATLAS les gardent pour le créneau.' : ' Entre deux créneaux, ils attendent dans « ATLAS · Plus tard ».'}</p>
           <label class="form-label checkbox-row"><input type="checkbox" id="as-conc-actif" ${c.actif ? 'checked' : ''}/> Activer</label>
           <label class="form-label" for="as-conc-creneaux">Créneaux (heure de Luxembourg)</label>
@@ -119,7 +119,16 @@ export function monterReglagesAssistant(host: HTMLElement): void {
       const id = el.dataset.id!;
       try {
         if (b.dataset.a === 'suppr') {
-          if (!confirm('Supprimer cette règle ?')) return;
+          // Confirmation dans le volet : Outlook n'affiche pas la boîte confirm() des compléments.
+          if (b.dataset.confirme !== '1') {
+            b.dataset.confirme = '1';
+            b.textContent = 'Confirmer la suppression';
+            b.classList.replace('btn-ghost', 'btn-primary');
+            const non = Object.assign(document.createElement('button'), { type: 'button', className: 'btn btn-ghost btn-sm', textContent: 'Garder la règle' });
+            non.addEventListener('click', () => rendre());
+            b.after(non);
+            return;
+          }
           await supprimerRegle(id);
           r!.regles = r!.regles.filter(x => x.id !== id);
         } else {
@@ -145,7 +154,7 @@ export function monterReglagesAssistant(host: HTMLElement): void {
   fetchReglagesAssistant()
     .then(x => {
       r = x;
-      if (!x.boiteSuivie) { host.innerHTML = '<p class="help">L\'assistant inbox s\'active quand l\'agent ATLAS suit ta boîte. Demande à Charles.</p>'; return; }
+      if (!x.boiteSuivie) { host.innerHTML = '<p class="help">L\'assistant de boîte s\'active quand ATLAS suit ta boîte. Demande à Charles.</p>'; return; }
       rendre();
     })
     .catch(e => { host.innerHTML = `<p class="help">${escapeHtml(humanError(e))}</p>`; });

@@ -4,11 +4,11 @@
  *
  * Sans framework (TypeScript + DOM, bundle Vite du complément, aucun CDN en plus de TeamsJS) :
  *  - boîte triée, toutes les boîtes permises (personnes et clients d'abord, notifications,
- *    newsletters en digest, factures), priorités ARGO expliquées, en attente, mis de côté ;
+ *    newsletters en digest, factures), priorités ARGO expliquées, en attente, plus tard ;
  *  - clavier d'abord : j/k, Entrée (ouvrir dans Outlook), r (réponse ARGO), t (modèle), e / s
  *    (07/10/2026 : x coche le mail, Maj-clic une plage, cases à cocher : rattacher le LOT à un projet
  *    ou à un contact, comme la liaison en lot de l'Inbox ATLAS),
- *    (mettre de côté), p (je prends), l (rattacher à un projet), c (commentaire), 1 à 8 (sections),
+ *    (plus tard), p (je prends), l (rattacher à un projet), c (commentaire), 1 à 8 (sections),
  *    ⌘K / Ctrl+K ou / (palette), ? (aide), Échap ;
  *  - glisser-déposer d'un mail vers « Je prends », une date ou un projet ; aperçu au survol ;
  *  - mise à jour en temps réel : empreinte relue toutes les 20 s (onglet visible), tableau
@@ -41,7 +41,7 @@ export const SECTIONS: Array<{ id: Section; libelle: string; titre: string; vide
   { id: 'clients', libelle: 'Clients', titre: 'Clients actifs', vide: 'Aucun client n\'attend de réponse.' },
   { id: 'mandats', libelle: 'Mandats', titre: 'Mandats et associations', vide: 'Aucun mail de mandat ou d\'association.' },
   { id: 'enAttente', libelle: 'En attente', titre: 'En attente d\'une réponse', vide: 'Aucun fil n\'attend de réponse de l\'autre côté.' },
-  { id: 'deCote', libelle: 'De côté', titre: 'Mis de côté', vide: 'Rien de mis de côté. Glisse un mail vers une date pour le faire revenir plus tard.' },
+  { id: 'deCote', libelle: 'Plus tard', titre: 'Plus tard', vide: 'Rien pour plus tard. Glisse un mail vers une date pour le faire revenir plus tard.' },
   { id: 'factures', libelle: 'Factures', titre: 'Factures', vide: 'Aucune facture dans la boîte de réception (14 derniers jours).' },
   { id: 'newsletters', libelle: 'Newsletters', titre: 'Newsletters (digest)', vide: 'Aucune newsletter : la boîte est calme.' },
   { id: 'notifications', libelle: 'Notifications', titre: 'Notifications', vide: 'Aucune notification de service.' },
@@ -105,12 +105,12 @@ function creerActions(ctx: () => Ctx) {
       if (!openAgentMail(m, c().openLink)) toast('Lien du mail indisponible : ouvre-le depuis Outlook', 'error');
     },
     async deCote(m: TableauMail, iso?: string) {
-      if (!personnelle(m)) { toast('« Mettre de côté » : mails de ta boîte personnelle seulement', 'error'); return; }
-      const quand = iso || (await choisirMoment('Mettre de côté jusqu\'à…'))?.iso;
+      if (!personnelle(m)) { toast('« Plus tard » : mails de ta boîte personnelle seulement', 'error'); return; }
+      const quand = iso || (await choisirMoment('Plus tard : jusqu\'à…'))?.iso;
       if (!quand) return;
       try {
         await mettrePlusTard(m.messageId, quand);
-        toast(`De côté jusqu'à ${quandLisible(quand, Date.now())}`, 'success', async () => {
+        toast(`Plus tard : jusqu'à ${quandLisible(quand, Date.now())}`, 'success', async () => {
           try { await retirerPlusTard(m.messageId); await c().rafraichir(true); } catch (e) { toast(humanError(e), 'error'); }
         });
         await c().rafraichir(true);
@@ -327,7 +327,7 @@ export function demarrerTableau(root: HTMLElement, opts: { openLink: (url: strin
       host.dataset.ids = vis.map(s => s.id).join(',');
       host.innerHTML = vis.map((s, i) => `<button type="button" role="tab" class="tb-stat${s.id === 'priorites' ? ' is-argo' : ''}" data-s="${s.id}" aria-selected="false"><span class="tb-stat-k">${i + 1}</span><span class="tb-stat-v" data-v="0">0</span><span class="tb-stat-l">${h(s.libelle)}</span></button>`).join('');
       host.querySelectorAll<HTMLButtonElement>('[data-s]').forEach(b => b.addEventListener('click', () => allerSection(b.dataset.s as Section)));
-      // Glisser un mail sur « De côté » : choix de la date.
+      // Glisser un mail sur « Plus tard » : choix de la date.
       const dc = host.querySelector<HTMLElement>('[data-s="deCote"]');
       if (dc) brancherDepot(dc, m => actions.deCote(m));
     }
@@ -690,7 +690,7 @@ export function demarrerTableau(root: HTMLElement, opts: { openLink: (url: strin
         { id: 'ouvrir', groupe: 'Ce mail', libelle: 'Ouvrir dans Outlook', raccourci: 'Entrée', faire: () => actions.ouvrir(m) },
         { id: 'argo', groupe: 'Ce mail', libelle: 'Répondre avec ARGO', motsCles: 'réponse brouillon', raccourci: 'r', faire: () => document.querySelector<HTMLElement>('[data-raccourci="r"]')?.click() },
         { id: 'modele', groupe: 'Ce mail', libelle: 'Répondre avec un modèle', motsCles: 'template communications', raccourci: 't', faire: () => document.querySelector<HTMLElement>('[data-raccourci="t"]')?.click() },
-        { id: 'decote', groupe: 'Ce mail', libelle: 'Mettre de côté jusqu\'à…', motsCles: 'plus tard rappel revenir snooze', raccourci: 's', faire: () => actions.deCote(m) },
+        { id: 'decote', groupe: 'Ce mail', libelle: 'Plus tard : jusqu\'à…', motsCles: 'plus tard rappel revenir snooze', raccourci: 's', faire: () => actions.deCote(m) },
         { id: 'projet', groupe: 'Ce mail', libelle: 'Rattacher à un projet', motsCles: 'lier classer', raccourci: 'l', faire: () => actions.lierProjet(m) },
       );
       if ((m.mailbox || '').toLowerCase() !== etat.t?.moi) cmds.push({ id: 'prendre', groupe: 'Ce mail', libelle: 'Je prends', motsCles: 'attribuer équipe', raccourci: 'p', faire: () => actions.jePrends(m) });
@@ -730,7 +730,7 @@ export function demarrerTableau(root: HTMLElement, opts: { openLink: (url: strin
     el.setAttribute('role', 'dialog');
     const lignes: Array<[string, string]> = [
       ['j / k', 'Mail suivant / précédent'], ['Entrée', 'Ouvrir dans Outlook'], ['r', 'Répondre avec ARGO'], ['t', 'Répondre avec un modèle'],
-      ['e', 'De côté jusqu\'à demain 8 h'], ['s', 'De côté jusqu\'à…'], ['p', 'Je prends (boîte partagée)'], ['l', 'Rattacher à un projet'],
+      ['e', 'Plus tard : demain 8 h'], ['s', 'Plus tard : choisir la date'], ['p', 'Je prends (boîte partagée)'], ['l', 'Rattacher à un projet'],
       ['b', 'Séance de tri (une carte par mail)'], ['c', 'Commentaire interne'], ['x', 'Cocher le mail (Maj-x / Maj-clic : plage)'], ['l (mails cochés)', 'Rattacher le lot à un projet'], ['1 à 9', 'Sections'], ['⌘K ou /', 'Palette : chercher, agir'], ['g', 'Actualiser'], ['Échap', 'Fermer, revenir à Aujourd\'hui'],
     ];
     el.innerHTML = `<h3>Raccourcis clavier</h3><div class="tb-help">${lignes.map(([k, v]) => `<span class="tb-kbd">${h(k)}</span><span>${h(v)}</span>`).join('')}</div><p class="tb-note">Glisser un mail : « Je prends », une date ou un projet.</p>`;

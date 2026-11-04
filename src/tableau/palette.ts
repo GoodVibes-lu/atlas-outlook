@@ -1,6 +1,6 @@
 /**
  * palette.ts · palette ⌘K du tableau de bord : une seule entrée pour chercher un mail, changer de
- * section ou agir sur le mail choisi (ARGO, modèle, de côté, projet, je prends). Flèches, Entrée,
+ * section ou agir sur le mail choisi (ARGO, modèle, plus tard, projet, je prends). Flèches, Entrée,
  * Échap ; recherche sans accents (scoreRecherche, logique.ts).
  */
 import { filtrerCommandes, type Commande } from './logique';

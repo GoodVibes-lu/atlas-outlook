@@ -6,7 +6,7 @@
  *    exécution au clic (POST …/actions/executer), choix du projet quand il est requis (jamais
  *    deviné), bandeau « Fait » + Annuler (POST /api/plugin/agent/annuler) ; actions déjà faites en
  *    grisé, jamais reproposées.
- *  • « Répondre plus tard » (mail reçu) et « Relancer si pas de réponse » / « Pas de relance »
+ *  • « Plus tard » (mail reçu) et « Relancer si pas de réponse » / « Pas de relance »
  *    (mail envoyé) : POST | DELETE /api/plugin/agent/plus-tard | relancer.
  *  • « Résumer le fil » (GET …/resume-fil), « Poser une question à ma boîte » (POST …/question),
  *    « Rattraper depuis… » (GET …/rattrapage).
@@ -38,7 +38,9 @@ import { openExternal } from '../api/platform';
 import { lienEcranAtlas, WORKER_BASE } from '../api/worker';
 import { humanError } from '../api/net';
 import { icon } from '../ui/icons';
-import { renderDossierProjet, type CtxDossiers } from './agent-dossiers';
+import { monterSuiteOffre, renderDossierProjet } from './agent-dossiers';
+import { renderRdv } from './agent-parite';
+import { monterChoixProjet } from './carte-pret';
 import { creerDossier, estVerrouFerme } from '../api/agent';
 
 export type InfoFn = (message: string, type?: 'success' | 'error' | 'info') => void;
@@ -150,6 +152,26 @@ function selectDevisHtml(i: number, a: ActionProposee): string {
       <select class="agent-select" id="act-pj-${i}" data-pj="${i}">${pieces.map(c => opt(c, courantPj)).join('')}</select></div>` : ''}`;
 }
 
+/** Facture : projet proposé par ATLAS ou aucun. La personne peut en choisir un, ou continuer sans. */
+function projetDeFactureModifiable(a: ActionProposee): boolean {
+  return (a.type === 'facture' && (a.donnees as any)?.choixProjetLibre === true) || (a.type === 'facture-projet' && typeof (a.donnees as any)?.projetId === 'string');
+}
+
+function blocProjetFacture(i: number, a: ActionProposee): string {
+  const d = a.donnees as any;
+  const cands = choixDe(d?.candidatsProjet);
+  const projete = a.type === 'facture-projet';
+  return `<div class="agent-carte-choix" data-projet-facture="${i}">
+    <div class="agent-muted">Projet : <strong data-projet-choisi="${i}">${projete ? escapeHtml(String(a.libelle).replace(/^Importer et rattacher au projet\s*/, '')) : 'aucun'}</strong></div>
+    ${cands.map((c, k) => `<button type="button" class="agent-btn-liste" data-projet-cand="${i}" data-k="${k}">${icon('folder', 14)} ${escapeHtml(c.libelle)}</button>`).join('')}
+    <div class="agent-liens">
+      <button type="button" class="agent-link" data-projet-ouvrir="${i}">${projete ? 'Autre projet…' : 'Choisir un projet…'}</button>
+      <button type="button" class="agent-link" data-projet-sans="${i}" ${projete ? '' : 'hidden'}>Continuer sans projet</button>
+    </div>
+    <div data-projet-zone="${i}" hidden></div>
+  </div>`;
+}
+
 /** Facture hors projet : le dossier Outlook se choisit à chaque facture, le dernier utilisé pour ce fournisseur est seulement proposé. */
 function choixDossierRequis(a: ActionProposee): boolean {
   return a.type === 'facture-hors-projet' && (a.donnees as any)?.choixDossier === true;
@@ -206,7 +228,7 @@ function brancherSelecteurDossier(host: HTMLElement, i: number, mailbox: string,
       zone.querySelector<HTMLButtonElement>('[data-dossier-creer]')!.addEventListener('click', async ev => {
         const b = ev.currentTarget as HTMLButtonElement;
         const nom = nouveau.value.replace(/[\\/]/g, '-').trim();
-        if (!nom) { nouveau.focus(); return; }
+        if (!nom) { resCreer.hidden = false; resCreer.innerHTML = '<p class="agent-error" role="alert">Écris d\'abord le nom du dossier.</p>'; nouveau.focus(); return; }
         b.disabled = true;
         resCreer.hidden = true;
         try {
@@ -217,7 +239,7 @@ function brancherSelecteurDossier(host: HTMLElement, i: number, mailbox: string,
           zone.hidden = true;
         } catch (e) {
           resCreer.hidden = false;
-          resCreer.innerHTML = estVerrouFerme(e) ? '<p class="agent-error" role="alert">L\'agent n\'écrit pas encore dans cette boîte : crée le dossier dans Outlook puis choisis-le.</p>' : erreurHtml('Création impossible', e);
+          resCreer.innerHTML = estVerrouFerme(e) ? '<p class="agent-error" role="alert">ATLAS n\'a pas le droit d\'écrire dans cette boîte : crée le dossier dans Outlook puis choisis-le.</p>' : erreurHtml('Création impossible', e);
         } finally { b.disabled = false; }
       });
       const champ = zone.querySelector<HTMLInputElement>('[data-dossier-recherche]')!;
@@ -246,7 +268,39 @@ function faitesHtml(faites: ActionFaite[]): string {
  * Cartes « Que faire de ce mail ? » dans `host` (masqué s'il n'y a rien à proposer ni rien de fait).
  * `observation` : agent en mode à blanc (les exécutions reviennent `simule: true`, on le dit).
  */
-export async function renderActionsMetier(host: HTMLElement, ctx: { messageId: string; mailbox: string; onInfo?: InfoFn; delegue?: CtxDossiers['delegue'] }): Promise<void> {
+export interface CtxActionsMetier {
+  messageId: string;
+  mailbox: string;
+  onInfo?: InfoFn;
+  /** Réponse préremplie d'Outlook (volet) ; `deposer` : tableau de bord. Rien n'est envoyé sans clic. */
+  repondre?: (html: string) => void;
+  deposer?: (texte: string) => Promise<void>;
+  libelleDeposer?: string;
+  /** Action du parcours préparé à l'arrivée : une carte comme les autres, si elle n'y est pas déjà. */
+  enPlus?: ActionProposee | null;
+  /** Types de carte qui portent l'action du mail : la première trouvée passe en tête, seul bouton principal. */
+  principale?: () => readonly string[];
+  /** Ce qui est affiché, pour le reste du volet. */
+  onCartes?: (r: { cartes: ActionProposee[]; faites: ActionFaite[]; erreur: boolean }) => void;
+}
+
+/** Libellé d'une carte : RDV = la proposition réelle, pas une lecture d'agenda annoncée « Fait ». */
+function libelleCarte(a: ActionProposee): string {
+  return a.type === 'rdv' ? 'Proposer un rendez-vous' : a.libelle;
+}
+
+/** Plusieurs PDF sur une facture : la personne choisit la bonne pièce. */
+function selectPieceFacture(i: number, a: ActionProposee): string {
+  if (a.type !== 'facture' && a.type !== 'facture-projet') return '';
+  const d = a.donnees as any;
+  const pieces = choixDe(d?.piecesChoix);
+  if (pieces.length < 2) return '';
+  const courant = typeof d?.pieceJointeId === 'string' ? d.pieceJointeId : '';
+  return `<div class="agent-carte-choix"><label class="agent-muted" for="act-pj-${i}">Pièce jointe à importer</label>
+    <select class="agent-select" id="act-pj-${i}" data-pj="${i}">${pieces.map(c => `<option value="${escapeHtml(c.id)}" ${c.id === courant ? 'selected' : ''}>${escapeHtml(c.libelle)}</option>`).join('')}</select></div>`;
+}
+
+export async function renderActionsMetier(host: HTMLElement, ctx: CtxActionsMetier): Promise<void> {
   if (!ctx.messageId) { host.hidden = true; return; }
   // Un tiers vient d'être créé : les propositions (contact « sans tiers ») sont recalculées.
   const surTiersCree = () => {
@@ -264,12 +318,19 @@ export async function renderActionsMetier(host: HTMLElement, ctx: { messageId: s
     ({ actions, faites } = await fetchActions(ctx.messageId, ctx.mailbox));
   } catch (e) {
     if (!host.isConnected) return;
-    host.innerHTML = `<div class="agent-section-title">Que faire de ce mail ?</div>${erreurHtml('Actions indisponibles', e)}`;
+    host.innerHTML = `<div class="agent-section-title">Que faire de ce mail ?</div>${erreurHtml('Actions indisponibles', e)}
+      <button type="button" class="btn btn-secondary btn-block agent-btn" data-reessayer>Réessayer</button>`;
+    host.querySelector('[data-reessayer]')?.addEventListener('click', () => void renderActionsMetier(host, ctx));
+    ctx.onCartes?.({ cartes: [], faites: [], erreur: true });
     return;
   }
   if (!host.isConnected) return;
-  const typesFaits = new Set(faites.map(f => String(f.type)));
-  const cartes = actions.filter(a => a && a.type && !typesFaits.has(a.type)).slice(0, MAX_CARTES);
+  // Une action annulée que le worker propose de nouveau (facture) revient en carte ; il décide seul de ce qui est proposé.
+  const typesFaits = new Set(faites.filter(f => !f.annuleLe).map(f => String(f.type)));
+  const voulues = ctx.principale?.() || [];
+  const proposees = [...actions.filter(a => a && a.type), ...(ctx.enPlus && !actions.some(a => a?.type === ctx.enPlus!.type) ? [ctx.enPlus] : [])].filter(a => !typesFaits.has(a.type));
+  const cartes = [...proposees.filter(a => voulues.includes(a.type)), ...proposees.filter(a => !voulues.includes(a.type))].slice(0, MAX_CARTES);
+  ctx.onCartes?.({ cartes, faites, erreur: false });
   if (!cartes.length && !faites.length) { host.hidden = true; host.innerHTML = ''; return; }
 
   host.innerHTML = `
@@ -280,17 +341,18 @@ export async function renderActionsMetier(host: HTMLElement, ctx: { messageId: s
       const courant = typeof (a.donnees as any)?.projetId === 'string' ? (a.donnees as any).projetId : '';
       return `
       <div class="agent-carte" data-carte="${i}">
-        <div class="agent-carte-titre">${escapeHtml(a.libelle)}</div>
         ${a.apercu ? `<div class="agent-carte-apercu">${escapeHtml(a.apercu)}</div>` : ''}
         ${a.avertissements?.length ? `<ul class="agent-avertissements">${a.avertissements.map(w => `<li>${escapeHtml(w)}</li>`).join('')}</ul>` : ''}
         <div class="agent-carte-choix" data-choix-wrap="${i}" ${choix ? '' : 'hidden'}>${choix ? selectProjetHtml(i, candidats, courant) : ''}</div>
         ${selectDevisHtml(i, a)}
+        ${selectPieceFacture(i, a)}
+        ${projetDeFactureModifiable(a) ? blocProjetFacture(i, a) : ''}
         ${choixDossierRequis(a) ? `<div class="agent-carte-choix" data-dossier-wrap="${i}">
           <div class="agent-muted">Dossier Outlook : <span data-dossier-choisi="${i}">${escapeHtml((a.donnees as any)?.dossierPropose?.chemin || 'à choisir')}</span>${(a.donnees as any)?.dossierPropose ? ' (dernier utilisé pour ce fournisseur)' : ''}</div>
           <button type="button" class="btn btn-secondary agent-btn" data-dossier-ouvrir="${i}">${(a.donnees as any)?.dossierPropose ? 'Changer de dossier…' : 'Choisir le dossier…'}</button>
           <div data-dossier-liste="${i}" hidden></div>
         </div>` : ''}
-        <button type="button" class="btn btn-primary btn-block agent-btn" data-exec="${i}">${escapeHtml(a.libelle)}</button>
+        <button type="button" class="btn ${i === 0 ? 'btn-primary' : 'btn-secondary'} btn-block agent-btn" data-exec="${i}">${escapeHtml(libelleCarte(a))}</button>
         <button type="button" class="agent-link" data-ecarter="${i}" title="Ne plus proposer cette action pour ce correspondant">Pas pertinent</button>
         <div class="agent-carte-resultat" data-res="${i}" hidden></div>
       </div>`;
@@ -355,6 +417,31 @@ export async function renderActionsMetier(host: HTMLElement, ctx: { messageId: s
     brancherSelecteurDossier(host, i, ctx.mailbox, dossiersChoisis);
   });
 
+  // Facture : projet choisi (null = continuer sans projet ; absent = ce qu'ATLAS propose).
+  const projetsFacture = new Map<number, { id: string; libelle: string } | null>();
+  const choisirProjetFacture = (i: number, p: { id: string; libelle: string } | null) => {
+    const a = cartes[i];
+    projetsFacture.set(i, p);
+    const nom = host.querySelector<HTMLElement>(`[data-projet-choisi="${i}"]`);
+    if (nom) nom.textContent = p ? p.libelle : 'aucun';
+    const sans = host.querySelector<HTMLElement>(`[data-projet-sans="${i}"]`);
+    if (sans) sans.hidden = !p;
+    const b = host.querySelector<HTMLButtonElement>(`button[data-exec="${i}"]`);
+    if (b) b.textContent = p ? `Importer et rattacher au projet ${p.libelle}` : a.type === 'facture-projet' ? 'Importer la facture fournisseur' : a.libelle;
+    const zone = host.querySelector<HTMLElement>(`[data-projet-zone="${i}"]`);
+    if (zone) { zone.hidden = true; zone.innerHTML = ''; }
+  };
+  cartes.forEach((a, i) => {
+    if (!projetDeFactureModifiable(a)) return;
+    const cands = choixDe((a.donnees as any)?.candidatsProjet);
+    host.querySelectorAll<HTMLButtonElement>(`[data-projet-cand="${i}"]`).forEach(b => b.addEventListener('click', () => choisirProjetFacture(i, cands[Number(b.dataset.k)] || null)));
+    host.querySelector(`[data-projet-sans="${i}"]`)?.addEventListener('click', () => choisirProjetFacture(i, null));
+    host.querySelector(`[data-projet-ouvrir="${i}"]`)?.addEventListener('click', () => {
+      const zone = host.querySelector<HTMLElement>(`[data-projet-zone="${i}"]`);
+      if (zone) monterChoixProjet(zone, p => choisirProjetFacture(i, p), () => undefined);
+    });
+  });
+
   host.querySelectorAll<HTMLButtonElement>('button[data-exec]').forEach(btn => {
     btn.addEventListener('click', async () => {
       const i = Number(btn.dataset.exec);
@@ -363,8 +450,16 @@ export async function renderActionsMetier(host: HTMLElement, ctx: { messageId: s
       const res = host.querySelector<HTMLElement>(`[data-res="${i}"]`);
       const choixWrap = host.querySelector<HTMLElement>(`[data-choix-wrap="${i}"]`);
       if (!a || !carte || !res || !choixWrap) return;
+      // RDV : la vraie proposition (lieu, durée, créneaux de l'agenda), reprise dans la réponse. Rien n'est marqué fait.
+      if (a.type === 'rdv') {
+        res.hidden = false;
+        btn.hidden = true;
+        renderRdv(res, { messageId: ctx.messageId, mailbox: ctx.mailbox, onInfo: ctx.onInfo, ...(ctx.repondre ? { repondre: ctx.repondre } : {}), ...(ctx.deposer ? { deposer: ctx.deposer } : {}), ...(ctx.libelleDeposer ? { libelleDeposer: ctx.libelleDeposer } : {}) });
+        return;
+      }
       const select = choixWrap.querySelector<HTMLSelectElement>('select');
-      const projetId = select?.value || '';
+      const projetFacture = projetsFacture.get(i);
+      const projetId = projetFacture?.id || select?.value || '';
       if (!choixWrap.hidden && select && !projetId) {
         res.hidden = false;
         res.innerHTML = '<p class="agent-error" role="alert">Choisis d\'abord le projet.</p>';
@@ -394,7 +489,8 @@ export async function renderActionsMetier(host: HTMLElement, ctx: { messageId: s
         const r = await executerAction({
           messageId: ctx.messageId,
           mailbox: ctx.mailbox || undefined,
-          type: a.type,
+          // « Continuer sans projet » : le simple import, sans rattachement.
+          type: projetFacture === null ? 'facture' : a.type,
           donnees: projetId ? { ...a.donnees, projetId } : a.donnees,
           ...(projetId || dossierId || devisId || pieceJointeId ? { choix: { ...(projetId ? { projetId } : {}), ...(dossierId ? { dossierId } : {}), ...(devisId ? { devisId } : {}), ...(pieceJointeId ? { pieceJointeId } : {}) } } : {}),
         });
@@ -407,7 +503,7 @@ export async function renderActionsMetier(host: HTMLElement, ctx: { messageId: s
               <span>${r.simule ? 'Simulé (agent en observation, rien n\'a été écrit)' : 'Fait'} : ${escapeHtml(r.resume || a.libelle)}</span>
               <span class="agent-fait-btns">
                 ${lien ? '<button type="button" class="btn btn-secondary agent-btn" data-voir>Voir dans ATLAS</button>' : ''}
-                ${r.actionId && !r.simule ? '<button type="button" class="btn btn-secondary agent-btn" data-annuler>Annuler</button>' : ''}
+                ${r.actionId && !r.simule ? `<button type="button" class="btn btn-secondary agent-btn" data-annuler>${a.type === 'devis-fournisseur' ? 'Annuler le dépôt' : 'Annuler'}</button>` : ''}
               </span>
             </div>`;
           carte.querySelector('[data-voir]')?.addEventListener('click', () => openExternal(lien));
@@ -421,17 +517,22 @@ export async function renderActionsMetier(host: HTMLElement, ctx: { messageId: s
               ctx.onInfo?.('Action annulée', 'success');
             } catch (e) {
               undo.disabled = false;
-              undo.textContent = 'Annuler';
+              undo.textContent = a.type === 'devis-fournisseur' ? 'Annuler le dépôt' : 'Annuler';
               ctx.onInfo?.(`Annulation impossible : ${messageErreur(e)}`, 'error');
             }
           });
-          ctx.onInfo?.(r.simule ? 'Action simulée (mode à blanc)' : 'Action faite', 'success');
+          // Offre déposée : le mail est rangé, et le remerciement proposé, comme ATLAS.
+          if (a.type === 'devis-fournisseur' && !r.simule) {
+            const zoneSuite = document.createElement('div');
+            carte.appendChild(zoneSuite);
+            monterSuiteOffre(zoneSuite, { messageId: ctx.messageId, mailbox: ctx.mailbox, onInfo: ctx.onInfo, ...(ctx.repondre ? { repondre: ctx.repondre } : {}) }, { devisId: devisId || String((a.donnees as any)?.devisId || ''), projetId: projetId || String((a.donnees as any)?.projetId || '') });
+          }
           // 07/10/2026 : dossier Outlook absent (projet, mandat) → « Créer le dossier et ranger », comme l'Inbox ATLAS.
           if (r.dossierACreer?.chemin) {
             const zoneDossier = document.createElement('div');
             carte.appendChild(zoneDossier);
             void renderDossierProjet(zoneDossier, {
-              messageId: ctx.messageId, mailbox: ctx.mailbox, onInfo: ctx.onInfo, ...(ctx.delegue ? { delegue: ctx.delegue } : {}),
+              messageId: ctx.messageId, mailbox: ctx.mailbox, onInfo: ctx.onInfo,
               propose: r.dossierACreer.chemin, ...(r.dossierACreer.projetId ? { projetId: r.dossierACreer.projetId } : {}), ...(r.dossierACreer.mandatId ? { mandatId: r.dossierACreer.mandatId } : {}),
             });
           }
@@ -449,7 +550,7 @@ export async function renderActionsMetier(host: HTMLElement, ctx: { messageId: s
           res.innerHTML = `<p class="agent-error" role="alert">${escapeHtml(r.resume || 'Un choix est nécessaire.')}${candidats.length ? '' : ' À faire dans ATLAS.'}</p>`;
           return;
         }
-        res.innerHTML = `<p class="agent-error" role="alert">${escapeHtml(r.resume || 'Action impossible')}${r.erreur ? ` (${escapeHtml(r.erreur)})` : ''}</p>`;
+        res.innerHTML = `<p class="agent-error" role="alert">${escapeHtml(r.resume || 'Action impossible : rien n\'a été fait.')}</p>`;
       } catch (e) {
         if (!host.isConnected) return;
         btn.disabled = false;
@@ -489,7 +590,7 @@ export function renderRappels(host: HTMLElement, ctx: { messageId: string; envoy
 
 function renderPlusTard(host: HTMLElement, ctx: { messageId: string; onInfo?: InfoFn; onChange?: () => void }): void {
   host.innerHTML = `
-    <div class="agent-section-title">Répondre plus tard</div>
+    <div class="agent-section-title">Plus tard</div>
     <div class="agent-rappel-btns">
       <button type="button" class="btn btn-secondary agent-btn" data-quand="demain">Demain</button>
       <button type="button" class="btn btn-secondary agent-btn" data-quand="lundi">Lundi</button>
@@ -516,7 +617,7 @@ function renderPlusTard(host: HTMLElement, ctx: { messageId: string; onInfo?: In
         const r = await mettrePlusTard(ctx.messageId, quand);
         if (!host.isConnected) return;
         host.innerHTML = `
-          <div class="agent-section-title">Répondre plus tard</div>
+          <div class="agent-section-title">Plus tard</div>
           <div class="agent-fait" role="status">
             <span>Revient ${escapeHtml(jourLisible(r.jusqua))}${r.mode !== 'actif' ? ' (agent en observation : rien n\'est écrit dans ta boîte)' : ''}.</span>
             <span class="agent-fait-btns"><button type="button" class="btn btn-secondary agent-btn" data-retirer>Le remettre maintenant</button></span>
@@ -737,7 +838,7 @@ function zoneTexteHtml(id: string, texte: string, lignes = 8): string {
 function bindCopier(host: HTMLElement, bouton: string, zone: string, texte: () => string, onInfo?: InfoFn): void {
   host.querySelector<HTMLButtonElement>(bouton)?.addEventListener('click', async () => {
     const ok = await copierTexte(texte(), host.querySelector<HTMLTextAreaElement>(zone));
-    onInfo?.(ok ? 'Texte copié' : 'Copie impossible : sélectionne le texte et copie-le', ok ? 'success' : 'error');
+    onInfo?.(ok ? 'Texte copié' : 'Copie impossible : sélectionne le texte et copie-le', ok ? 'info' : 'error');
   });
 }
 
@@ -853,7 +954,7 @@ export function renderModeles(host: HTMLElement, ctx: CtxModeles): void {
           ${zoneTexteHtml('agent-modele-texte', r.corps, 10)}
           <div data-registre></div>
           ${r.manquantes.length ? `<ul class="agent-avertissements"><li>À compléter à la main : ${r.manquantes.map(v => escapeHtml(v)).join(', ')}</li></ul>` : ''}
-          <div class="agent-muted">Sans signature : Exclaimer l'ajoute à l'envoi.</div>
+          <div class="agent-muted">Sans signature : elle est ajoutée à l'envoi.</div>
           <div class="agent-rappel-btns">
             <button type="button" class="btn btn-secondary agent-btn" data-copier>Copier</button>
             ${ctx.inserer ? '<button type="button" class="btn btn-primary agent-btn" data-inserer>Insérer dans le mail</button>' : ''}

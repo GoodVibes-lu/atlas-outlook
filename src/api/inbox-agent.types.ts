@@ -69,6 +69,8 @@ export interface InboxMessageState {
   actionsInterdites?: string[];
   mode: InboxAgentMode;
   traiteLe: string;
+  /** « Traité » sur clic (complément) : ne compte plus dans « à traiter », quelle que soit sa pile. */
+  marqueTraiteLe?: string;
   coutEur?: number;
   /** Lien Outlook sur le web du message (Graph `webLink`), pour ouvrir le mail depuis une liste. */
   webLink?: string;

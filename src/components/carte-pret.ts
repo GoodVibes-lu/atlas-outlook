@@ -10,7 +10,7 @@
  * Aussi : réglages d'autonomie de la personne (trier, ranger, lier : seul / me proposer / rien).
  * Rien n'est envoyé chez un client.
  */
-import { annulerAction, executerAction } from '../api/agent';
+import { annulerAction } from '../api/agent';
 import { openExternal } from '../api/platform';
 import { lienAtlasOuvrable } from './agent-outils';
 import { humanError } from '../api/net';
@@ -29,6 +29,8 @@ export interface CtxPret {
   mailbox?: string;
   conversationId?: string;
   onInfo?: InfoFn;
+  /** Une facture s'importe : « Lier et classer » n'y est jamais l'action principale. */
+  lierSecondaire?: boolean;
   /** Projet lié ou classé : la carte « Classer ce mail » est redessinée par l'appelant. */
   onChange?: (projet: { id: string; libelle: string } | null) => void;
 }
@@ -80,95 +82,71 @@ export function monterChoixProjet(host: HTMLElement, choisir: (p: { id: string; 
 }
 
 /**
- * Lot 4 : LE parcours métier en tête de la carte (devis, créa, posts CM, paid, régie, staffing, devis
- * fournisseur, presse, fiche manquante, rendez-vous), prérempli, en un clic. Une action déjà faite
- * seule (autonomie) est affichée « Fait ». Rien ne part chez un client sans ton clic.
+ * Lot 4 : le parcours métier du mail. Son action se décide à un seul endroit, la carte de « Que faire de ce
+ * mail ? » (04/11/2026 : mêmes choix, même Annuler, dossier à créer) ; ici : ce qui est déjà fait, ou l'écran ATLAS du métier.
  */
-function monterParcours(zone: HTMLElement, p: ParcoursPret, ctx: CtxPret): void {
-  const fait = (texte: string) => `<p class="status-linked">${icon('check-circle', 14)}${escapeHtml(texte)}</p>`;
+function monterParcours(zone: HTMLElement, p: ParcoursPret): void {
   const lien = p.lien ? lienAtlasOuvrable(p.lien) : '';
   zone.innerHTML = `
     <div class="agent-carte-titre">${icon('bolt', 14)} ${escapeHtml(p.titre)}</div>
     <div class="agent-muted">${escapeHtml(p.note)}</div>
-    ${p.action ? `<p class="agent-resume">${escapeHtml(p.action.apercu || p.action.libelle)}</p>` : ''}
-    ${(p.action?.avertissements || []).map(w => `<div class="agent-muted">${escapeHtml(w)}</div>`).join('')}
-    ${p.fait ? fait('Fait, comme tu l\'as demandé.')
-      : p.action ? `<button type="button" class="btn btn-primary btn-block agent-btn" data-parcours>${escapeHtml(p.action.libelle)}</button>`
-      : lien ? '<button type="button" class="btn btn-secondary btn-block agent-btn" data-ouvrir>Ouvrir dans ATLAS</button>' : ''}
-    ${p.verrou === 'client' && !p.fait ? '<div class="agent-muted">Rien ne part chez le client sans ton clic.</div>' : ''}
-    <div data-parcours-msg></div>`;
+    ${p.fait ? `<p class="status-linked">${icon('check-circle', 14)}Fait, comme tu l'as demandé.</p>`
+      : lien ? '<button type="button" class="btn btn-secondary btn-block agent-btn" data-ouvrir>Ouvrir dans ATLAS</button>' : ''}`;
   zone.querySelector('[data-ouvrir]')?.addEventListener('click', () => openExternal(lien));
-  const b = zone.querySelector<HTMLButtonElement>('[data-parcours]');
-  b?.addEventListener('click', async () => {
-    const msg = zone.querySelector<HTMLElement>('[data-parcours-msg]')!;
-    b.disabled = true; b.textContent = 'En cours…';
-    try {
-      const r = await executerAction({ messageId: ctx.messageId, type: p.action!.type, ...(ctx.mailbox ? { mailbox: ctx.mailbox } : {}) });
-      if (r.ok) {
-        const l = lienAtlasOuvrable(r.cible?.lien, r.cible);
-        b.replaceWith(Object.assign(document.createElement('div'), { innerHTML: fait(r.simule ? `${r.resume} (simulé)` : r.resume) }));
-        if (l) { const o = Object.assign(document.createElement('button'), { type: 'button', className: 'agent-link', textContent: 'Ouvrir dans ATLAS' }); o.addEventListener('click', () => openExternal(l)); msg.appendChild(o); }
-        ctx.onInfo?.(r.resume, 'success');
-      } else {
-        b.disabled = false; b.textContent = p.action!.libelle;
-        // Choix humain requis (projet…) : la carte « Actions » plus bas le propose, jamais deviné.
-        msg.innerHTML = `<p class="agent-muted">${escapeHtml(r.resume || r.erreur || 'Un choix est nécessaire')} : voir « Actions » plus bas.</p>`;
-      }
-    } catch (e) {
-      b.disabled = false; b.textContent = p.action!.libelle;
-      msg.innerHTML = `<p class="agent-error" role="alert">Impossible pour le moment : ${escapeHtml(humanError(e))}</p>`;
-    }
-  });
 }
 
 /** Carte « Prêt » ; masquée s'il n'y a ni parcours, ni projet, ni candidat (ou si la personne a réglé « rien »). */
 export function renderCartePret(host: HTMLElement, pret: VuePrete | null, ctx: CtxPret): void {
   const auto = pret?.autonomie;
   const rien = !!auto && auto.lier === 'suggerer' && auto.ranger === 'suggerer';
-  const parcours = pret?.parcours || null;
-  const projetVisible = !!pret && !rien && (!!pret.projet || !!pret.candidats?.length);
+  // Parcours avec une action à faire : c'est une carte de « Que faire de ce mail ? », pas ici.
+  const parcours = pret?.parcours && (pret.parcours.fait || !pret.parcours.action) ? pret.parcours : null;
+  // Mail déjà lié, rien fait seul : « Classer ce mail » dit le projet ; pas de décision, pas de carte.
+  const decision = !!pret && (!pret.lie || !!pret.auto?.lie || !!pret.auto?.range);
+  const projetVisible = !!pret && !rien && decision && (!!pret.projet || !!pret.candidats?.length);
   if (!pret || (!projetVisible && !parcours)) { host.hidden = true; host.innerHTML = ''; return; }
   host.hidden = false;
   if (!projetVisible) {
-    host.innerHTML = '<div class="agent-section-title">Prêt</div><div class="agent-carte" data-parcours-zone></div>';
-    monterParcours(host.querySelector<HTMLElement>('[data-parcours-zone]')!, parcours!, ctx);
+    host.innerHTML = '<div class="agent-section-title">Déjà préparé</div><div class="agent-carte" data-parcours-zone></div>';
+    monterParcours(host.querySelector<HTMLElement>('[data-parcours-zone]')!, parcours!);
     return;
   }
   let projet = pret.projet;
   let lie = !!pret.lie || !!pret.auto?.lie;
+  let retenu = pret.statut === 'retenu';
   let occupe = false;
 
   const dessiner = (message = '', actionRangementId = pret.auto?.range ? pret.auto.actionRangementId : undefined) => {
     const titre = projet
       ? `<div class="agent-carte-titre">${icon('folder', 14)} ${escapeHtml(projet.libelle)}</div>
-         <div class="agent-muted">${lie ? 'Lié dans ATLAS' : `Projet ${CONFIANCE[projet.confiance] || 'probable'}`} · ${escapeHtml(projet.raison)}</div>`
+         <div class="agent-muted">${lie ? 'Lié dans ATLAS' : retenu ? 'Retenu pour ce fil, pas encore lié' : `Projet ${CONFIANCE[projet.confiance] || 'probable'}`}${projet.raison ? ` · ${escapeHtml(projet.raison)}` : ''}</div>`
       : `<div class="agent-carte-titre">${icon('folder', 14)} Quel projet ?</div><div class="agent-muted">${escapeHtml(pret.raison || 'Plusieurs projets en cours pour ce contact')}</div>`;
     const dossier = pret.dossier?.existant?.chemin || pret.dossier?.propose || '';
     const autoFait = pret.auto && (pret.auto.lie || pret.auto.range)
       ? `<p class="status-linked">${icon('check-circle', 14)}${pret.auto.lie ? 'Lié' : ''}${pret.auto.lie && pret.auto.range ? ' et classé' : pret.auto.range ? 'Classé' : ''} seul, comme tu l'as demandé.</p>` : '';
     const boutons = projet && !lie
-      ? `<button type="button" class="btn btn-primary btn-block agent-btn" data-lier>${icon('link', 14)} Lier et classer</button>
+      ? `<button type="button" class="btn ${ctx.lierSecondaire ? 'btn-secondary' : 'btn-primary'} btn-block agent-btn" data-lier>${icon('link', 14)} Lier et classer</button>
          ${dossier ? `<div class="agent-muted">Dans « ${escapeHtml(dossier)} »${pret.dossier?.existant ? '' : ' (dossier créé au besoin)'}</div>` : ''}`
       : '';
     const candidats = !projet && pret.candidats?.length
       ? pret.candidats.map((c, i) => `<button type="button" class="btn btn-secondary btn-block agent-btn" data-cand="${i}">Lier et classer dans ${escapeHtml(c.libelle)}</button>`).join('')
       : '';
     host.innerHTML = `
-      <div class="agent-section-title">Prêt</div>
+      <div class="agent-section-title">Projet de ce mail</div>
       ${parcours ? '<div class="agent-carte" data-parcours-zone></div>' : ''}
       <div class="agent-carte">
         ${titre}${autoFait}${message ? `<p class="status-linked">${icon('check-circle', 14)}${escapeHtml(message)}</p>` : ''}
         ${boutons}${candidats}
         <div class="agent-liens">
           <button type="button" class="agent-link" data-changer>Changer de projet</button>
-          ${projet && lie ? '<button type="button" class="agent-link" data-delier>Délier</button>' : ''}
+          ${projet && (lie || retenu) ? '<button type="button" class="agent-link" data-delier>Délier</button>' : ''}
           ${actionRangementId ? '<button type="button" class="agent-link" data-annuler>Annuler le rangement</button>' : ''}
         </div>
         <div data-choix hidden></div>
         <div data-err hidden></div>
       </div>`;
     const zone = host.querySelector<HTMLElement>('[data-parcours-zone]');
-    if (zone && parcours) monterParcours(zone, parcours, ctx);
+    if (zone && parcours) monterParcours(zone, parcours);
     const err = host.querySelector<HTMLElement>('[data-err]')!;
     const erreur = (texte: string, e: unknown) => { err.hidden = false; err.innerHTML = `<p class="agent-error" role="alert">${escapeHtml(texte)} : ${escapeHtml(humanError(e))}</p>`; };
     const lier = async (p: { id: string; libelle: string }, changer: boolean, btn?: HTMLButtonElement) => {
@@ -177,9 +155,10 @@ export function renderCartePret(host: HTMLElement, pret: VuePrete | null, ctx: C
       if (btn) { btn.disabled = true; btn.textContent = 'Liaison…'; }
       try {
         const base = { messageId: ctx.messageId, projetId: p.id, ...(ctx.mailbox ? { mailbox: ctx.mailbox } : {}) };
-        const r = changer ? await changerProjet({ ...base, ...(projet && lie ? { ancienProjetId: projet.id } : {}) }) : await lierEtClasser(base);
+        const r = changer ? await changerProjet({ ...base, ...(projet && (lie || retenu) ? { ancienProjetId: projet.id } : {}) }) : await lierEtClasser(base);
         projet = { id: r.projet.id, libelle: r.projet.libelle, source: 'correction-fil', confiance: 'forte', raison: changer ? 'Projet choisi par toi' : 'Lié par toi' };
         lie = true;
+        retenu = false;
         pret.auto = undefined;
         const suite = r.prochainsSeuls ? ' Les prochains mails de ce fil et de cet expéditeur le seront seuls.' : '';
         occupe = false;
@@ -209,7 +188,7 @@ export function renderCartePret(host: HTMLElement, pret: VuePrete | null, ctx: C
       b.disabled = true;
       try {
         const r = await delierProjet({ messageId: ctx.messageId, ...(projet ? { projetId: projet.id } : {}), ...(ctx.conversationId ? { conversationId: ctx.conversationId } : {}), ...(actionRangementId ? { actionRangementId } : {}), ...(ctx.mailbox ? { mailbox: ctx.mailbox } : {}) });
-        projet = null; lie = false; pret.candidats = undefined; pret.raison = 'Tu as délié ce fil : ATLAS ne le proposera plus.';
+        projet = null; lie = false; retenu = false; pret.candidats = undefined; pret.raison = 'Tu as délié ce fil : ATLAS ne le proposera plus.';
         pret.auto = undefined;
         occupe = false;
         dessiner(r.rangementAnnule ? 'Délié, mail remis à sa place.' : 'Délié. Ce choix est retenu pour ce fil.', undefined);

@@ -48,7 +48,7 @@ export function renderDetail(host: HTMLElement, m: TableauMail, ctx: Ctx): void 
         <button type="button" class="tb-btn" data-a="ouvrir">${icon('external', 14)}Ouvrir dans Outlook ${kbd('⏎')}</button>
         ${envoye ? '' : `<button type="button" class="tb-btn is-argo" data-raccourci="r">${icon('bolt', 14)}Répondre avec ARGO ${kbd('r')}</button>
         <button type="button" class="tb-btn" data-raccourci="t">${icon('template', 14)}Modèle ${kbd('t')}</button>`}
-        ${perso && !envoye ? (deCote ? '<button type="button" class="tb-btn" data-a="remettre">Remettre maintenant</button>' : `<button type="button" class="tb-btn" data-a="cote">${icon('clock', 14)}De côté ${kbd('s')}</button>`) : ''}
+        ${perso && !envoye ? (deCote ? '<button type="button" class="tb-btn" data-a="remettre">Remettre maintenant</button>' : `<button type="button" class="tb-btn" data-a="cote">${icon('clock', 14)}Plus tard ${kbd('s')}</button>`) : ''}
         ${envoye ? `<button type="button" class="tb-btn" data-a="relance">${icon('refresh', 14)}Relancer si pas de réponse…</button>` : ''}
         ${m.famille === 'mandats' ? '' : `<button type="button" class="tb-btn is-ghost" data-a="projet">${icon('folder', 14)}Projet ${kbd('l')}</button>`}
       </div>
@@ -91,7 +91,9 @@ export function renderDetail(host: HTMLElement, m: TableauMail, ctx: Ctx): void 
   if (m.famille === 'mandats') host.querySelector('#tb-propositions')!.innerHTML = '<div class="tb-h">Mandat / association</div><p class="tb-note">Ni projet, ni client, ni prospect : aucune action commerciale proposée.</p>';
   else void propositions(host.querySelector('#tb-propositions')!, m);
   const offre = host.querySelector<HTMLElement>('#tb-offre');
-  if (offre && m.famille !== 'mandats') renderOffreRecue(offre, { messageId: m.messageId, mailbox: m.mailbox, onInfo: toast });
+  // Offre, RDV, prospection : seulement si le mail s'y prête (ni facture, ni newsletter, ni notification).
+  const horsSujet = ['mandats', 'factures', 'newsletters', 'notifications'].includes(m.famille) || /factur|newsletter|notification/.test(String(m.categorie || ''));
+  if (offre && !horsSujet) renderOffreRecue(offre, { messageId: m.messageId, mailbox: m.mailbox, onInfo: toast });
   else if (offre) offre.hidden = true;
   const classer = host.querySelector<HTMLElement>('#tb-classer');
   if (classer) renderClasserOutlook(classer, { messageId: m.messageId, mailbox: m.mailbox, onInfo: toast });
@@ -100,7 +102,10 @@ export function renderDetail(host: HTMLElement, m: TableauMail, ctx: Ctx): void 
   if (parite) {
     const [prenomExp, ...nomExp] = String(m.from?.name || '').trim().split(/\s+/);
     renderPlusActions(parite, {
-      messageId: m.messageId, mailbox: m.mailbox, onInfo: toast,
+      messageId: m.messageId, mailbox: m.mailbox, onInfo: toast, titre: 'Autres actions',
+      visibles: (cle) => !horsSujet || cle === 'pieces' || cle === 'reclasser',
+      // Le bouton dit ce qui se passe : envoi après confirmation (boîte personnelle), dépôt en brouillon (partagée).
+      libelleDeposer: perso ? 'Envoyer la proposition (après confirmation)' : 'Déposer la proposition en brouillon',
       deposer: async (texte: string) => {
         // Boîte personnelle (08/10/2026) : envoi direct confirmé en modale (le nouvel Outlook pour Mac
         // n'ouvre pas un brouillon déposé). Boîte partagée : dépôt dans les Brouillons comme avant.
@@ -109,7 +114,7 @@ export function renderDetail(host: HTMLElement, m: TableauMail, ctx: Ctx): void 
           return;
         }
         const d = await deposerBrouillon(m.messageId, m.mailbox, texte);
-        if (!d.depose) { const ok = await copierTexte(texte); toast(ok ? 'Dépôt indisponible (double verrou) : texte copié' : 'Dépôt indisponible (double verrou)', 'info'); return; }
+        if (!d.depose) { const ok = await copierTexte(texte); toast(ok ? 'ATLAS n\'a pas le droit d\'écrire dans cette boîte : texte copié' : 'ATLAS n\'a pas le droit d\'écrire dans cette boîte', 'info'); return; }
         if (d.webLink) ctx.openLink(d.webLink); else ctx.actions.ouvrir(m);
       },
       prefillTiers: { contactPrenom: prenomExp || '', contactNom: nomExp.join(' '), contactEmail: m.from?.email || '' },
@@ -354,7 +359,7 @@ async function equipe(host: HTMLElement, m: TableauMail, ctx: Ctx): Promise<void
   const input = host.querySelector<HTMLInputElement>('#tb-com')!;
   const envoyer = async () => {
     const texte = input.value.trim();
-    if (!texte) { input.focus(); return; }
+    if (!texte) { toast('Écris d\'abord ton commentaire', 'info'); input.focus(); return; }
     try { await ajouterCommentaire(m.messageId, m.mailbox, texte); input.value = ''; void equipe(host, m, ctx); } catch (err) { toast(humanError(err), 'error'); }
   };
   host.querySelector('[data-raccourci="c"]')?.addEventListener('click', () => (input.value.trim() ? void envoyer() : input.focus()));

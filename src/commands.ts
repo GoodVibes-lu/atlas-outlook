@@ -35,6 +35,8 @@ import { supportsMailbox } from './api/platform';
 import { gererOnMessageSend } from './utils/send-check-office';
 import { enrichWithAtlas } from './components/send-check-panel';
 import { humanError } from './api/net';
+import { boiteDuMail, paramsMailCourant } from './api/vue-mail';
+import { LIBELLES_URGENCE, niveauFiche } from './api/urgence';
 
 Office.onReady(async () => {
   // Hydrate les réglages depuis roamingSettings et efface les anciens secrets (clé Anthropic,
@@ -102,12 +104,17 @@ function getCurrentMailContext(): (MailCourant & { senderEmail: string }) | null
  * plus par le jeton de boîte du complément que Microsoft ne donne plus (catégories et déplacement
  * échouaient). Le rangement se fait dans la boîte de la personne, sur son clic (rangementClicAutorise).
  */
-async function commandeMail(event: Office.AddinCommands.Event, faire: (m: MailCourant) => Promise<{ message: string }>): Promise<void> {
+async function commandeMail(event: Office.AddinCommands.Event, faire: (m: MailCourant) => Promise<{ message: string; partiel?: boolean }>, o: { personnelSeulement?: boolean } = {}): Promise<void> {
   try {
     const ctx = getCurrentMailContext();
     if (!ctx) { showInfoBar('Aucun mail sélectionné', true); return; }
-    const r = await faire(ctx);
-    showInfoBar(r.message);
+    // Boîte du mail ouvert : un mail de good@ vise good@, jamais la boîte personnelle.
+    const boite = await boiteDuMail(paramsMailCourant());
+    const moi = String(Office.context.mailbox?.userProfile?.emailAddress || '').toLowerCase();
+    const partagee = !!boite && boite.toLowerCase() !== moi;
+    if (partagee && o.personnelSeulement) { showInfoBar('« Plus tard » concerne ta boîte personnelle seulement.', true); return; }
+    const r = await faire(partagee ? { ...ctx, mailbox: boite } : ctx);
+    showInfoBar(r.message, !!r.partiel);
   } catch (e) {
     showInfoBar(humanError(e), true);
   } finally {
@@ -120,13 +127,13 @@ export async function atlasDoneCommand(event: Office.AddinCommands.Event): Promi
   await commandeMail(event, marquerTraite);
 }
 
-/** Reporter : « répondre plus tard » de l'agent, demain 8 h (jours ouvrés), et fiche « Reporté ». */
+/** Plus tard : le mail revient demain 8 h (jours ouvrés), et fiche « Plus tard ». */
 export async function atlasSnoozeCommand(event: Office.AddinCommands.Event): Promise<void> {
-  await commandeMail(event, reporterDemain);
+  await commandeMail(event, reporterDemain, { personnelSeulement: true });
 }
 
 /**
- * 🔄 Re-analyser — Force l'analyse Claude sur le mail courant.
+ * Refaire le tri : nouvelle analyse d'ARGO sur le mail courant.
  * Crée ou met à jour le tag IA. Applique ensuite la catégorie correspondante.
  */
 export async function atlasReanalyzeCommand(event: Office.AddinCommands.Event): Promise<void> {
@@ -155,7 +162,7 @@ export async function atlasReanalyzeCommand(event: Office.AddinCommands.Event): 
       } catch { resolve(''); }
     });
 
-    showInfoBar('ARGO classe ce mail…');
+    showInfoBar('ARGO trie ce mail…');
 
     const analysis = await analyzeEmailWithClaude({
       subject, from, toRecipients, ccRecipients, body, receivedAt, userEmail,
@@ -180,7 +187,7 @@ export async function atlasReanalyzeCommand(event: Office.AddinCommands.Event): 
     // Applique les catégories (type IA + urgence si haute)
     void upserted; // catégorie Outlook posée par l'agent du worker (plus d'accès direct à la boîte ici)
     const iaCat = ATLAS_IA_CATEGORIES[analysis.category]?.name || analysis.category;
-    showInfoBar(`Classé : ${iaCat} (urgence ${analysis.urgencyScore}/5)`);
+    showInfoBar(`Trié : ${iaCat} · ${LIBELLES_URGENCE[niveauFiche(analysis.urgencyScore)].toLowerCase()}`);
   } catch (e) {
     showInfoBar(`${humanError(e)}`, true);
   } finally {

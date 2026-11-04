@@ -23,6 +23,14 @@ export function isMobile(): boolean {
   return false;
 }
 
+/** Outlook pour Mac : il n'ouvre pas un brouillon déposé (displayMessageForm), la réponse préremplie seule marche. */
+export function isMac(): boolean {
+  try {
+    const d = (Office.context as any)?.diagnostics;
+    return String(d?.platform || (Office.context as any)?.platform || '').toLowerCase() === 'mac';
+  } catch { return false; }
+}
+
 /** Vrai si l'ensemble d'API demandé est disponible dans ce client Outlook. */
 export function supportsSet(name: string, version: string): boolean {
   try {
@@ -43,8 +51,8 @@ export function supportsMailbox(version: string): boolean {
  * ailleurs, repli sur window.open.
  */
 export function openExternal(url: string): void {
-  // Seuls https et le lien profond d'ATLAS sont ouverts (jamais javascript:, data:, file:…).
-  if (!/^(https:\/\/|atlas-app:\/\/)/i.test(String(url || '').trim())) return;
+  // Seul https est ouvert (jamais javascript:, data:, file:…) ; les écrans d'ATLAS passent par lienEcranAtlas.
+  if (!/^https:\/\//i.test(String(url || '').trim())) return;
   try {
     if (supportsSet('OpenBrowserWindowApi', '1.1') && (Office.context as any)?.ui?.openBrowserWindow) {
       (Office.context as any).ui.openBrowserWindow(url);

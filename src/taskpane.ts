@@ -25,6 +25,7 @@ import { AgentPanel } from './components/agent-panel';
 import { lireElementReunion } from './api/reunion';
 import { refreshJourneeBanner } from './components/journee-banner';
 import { isMobile } from './api/platform';
+import { lireProjetDuMail, paramsMailCourant, statutDuProjet } from './api/vue-mail';
 import { initRoamingStorage } from './api/roaming-storage';
 import { purgeLegacySecrets, prechaufferConnexion } from './api/worker';
 import { icon } from './ui/icons';
@@ -33,7 +34,7 @@ import type { AddinMode } from './types';
 
 // ── State ──
 
-let currentPanel: { destroy: () => void } | null = null;
+let currentPanel: { destroy: () => void; rafraichir?: () => void | Promise<void> } | null = null;
 let currentTab = '';
 let previousTab = '';
 
@@ -57,6 +58,14 @@ export function showToast(message: string, type: 'success' | 'error' | 'info' = 
   setTimeout(() => toast.remove(), type === 'error' ? 6000 : 3500);
 }
 
+/**
+ * Message d'un geste dont le résultat vient d'être dessiné sur place : un succès n'y ajoute rien (il couvrait
+ * le bas du volet avec « Action faite ») ; une erreur ou une information reste affichée.
+ */
+export function infoVolet(message: string, type: 'success' | 'error' | 'info' = 'info'): void {
+  if (type !== 'success') showToast(message, type);
+}
+
 // ── Helpers ──
 
 // Plus de configuration initiale (03/10/2026) : aucun secret à saisir, les données ATLAS et l'IA
@@ -74,31 +83,15 @@ function getUrlParams(): { mode: AddinMode; tab: string | null } {
   return { mode, tab };
 }
 
-/**
- * Detect if this email references an existing project (#NNN in subject).
- * "Créer" tab is hidden ONLY when a real project is detected, not for Re:/Fwd:.
- */
-function detectProjectInSubject(): boolean {
-  try {
-    const item = Office.context.mailbox?.item;
-    if (!item) return false;
-    const subject: string | undefined = (item as any).subject;
-    if (typeof subject === 'string' && /#\s*\d{2,4}/.test(subject)) return true;
-  } catch { /* ignore */ }
-  return false;
-}
-
 // ── Rendering ──
 
 function renderApp(): void {
   const app = document.getElementById('app')!;
   const { mode, tab } = getUrlParams();
 
-  // Detect project in subject before building tabs
   const mobile = isMobile();
   // Pas de surface de rédaction sur mobile (manifeste) : on reste en lecture quoi qu'il arrive.
   const isCompose = mode === 'compose' && !mobile;
-  const hasDetectedProject = !isCompose ? detectProjectInSubject() : false;
   document.body.classList.toggle('is-mobile', mobile);
   applyOfficeTheme();
 
@@ -107,7 +100,7 @@ function renderApp(): void {
   type Tab = { id: string; label: string; icon: string; title: string };
   const T: Record<string, Tab> = {
     agent: { id: 'agent', label: 'Ce mail', icon: 'inbox', title: 'Ce mail : résumé, quoi faire, correspondant' },
-    ia: { id: 'ia', label: 'Classer', icon: 'tag', title: 'Classer avec ARGO : thème, urgence, dossier' },
+    ia: { id: 'ia', label: 'Tri', icon: 'tag', title: 'Tri ARGO : thème et urgence, Traité, Plus tard, Archiver' },
     link: { id: 'link', label: 'Lier', icon: 'link', title: 'Lier ce mail à un projet ou un contact ATLAS' },
     info: { id: 'info', label: 'Projet', icon: 'folder', title: 'Le projet ATLAS de ce mail' },
     create: { id: 'create', label: 'Créer', icon: 'plus', title: 'Créer un projet à partir de ce mail' },
@@ -121,8 +114,7 @@ function renderApp(): void {
   if (isCompose) tabs = [T.compose, T.quick, T.check];
   // Mobile : lecture seule, pas de rédaction (ni « Répondre » ni « Créer »).
   else if (mobile) tabs = [T.agent, T.ia, T.link, T.info];
-  // Projet détecté dans le sujet : pas de « Créer ».
-  else if (hasDetectedProject) tabs = [T.agent, T.ia, T.link, T.info, T.reply];
+  // « Créer » : masqué dès que le mail a un projet lié ou retenu (majOngletCreer, résolveur du worker).
   else tabs = [T.agent, T.ia, T.link, T.info, T.create, T.reply];
 
   // Invitation / rendez-vous de réunion (04/10/2026) : onglet « Proposer un point » (ordre du jour
@@ -191,12 +183,42 @@ function renderApp(): void {
 
   switchTab(defaultTab);
 
+  if (!isCompose && !mobile) void majOngletCreer();
+
   // Bandeau « Ma journée » (lecture) : à l'ouverture et à chaque changement de mail, au plus une
   // fois par minute (throttle dans fetchJournee). Aucun appel IA.
   if (!isCompose) {
     refreshJourneeBanner(document.getElementById('journee-host'), { onInfo: showToast }).catch(() => { /* bandeau facultatif */ });
   }
 }
+
+/**
+ * Onglet « Créer » : masqué seulement quand le mail a un projet lié ou retenu (lecture unique). Un #NNN
+ * dans l'objet reste une proposition : on peut encore créer. Jamais retiré sous les yeux de la personne.
+ */
+async function majOngletCreer(): Promise<void> {
+  const params = paramsMailCourant();
+  if (!params) return;
+  let cacher = false;
+  try { const p = await lireProjetDuMail(params); cacher = !!p && statutDuProjet(p) !== 'propose'; }
+  catch { return; }
+  const b = document.querySelector<HTMLElement>('.nav-tab[data-tab="create"]');
+  if (!b || currentTab === 'create') return;
+  b.hidden = cacher;
+  const n = document.querySelectorAll('.nav-tab:not([hidden])').length;
+  document.querySelector<HTMLElement>('.nav-tabs')?.style.setProperty('--tab-count', String(n));
+}
+
+/**
+ * Après toute écriture réussie (api/worker.ts) : mémoires déjà vidées par leurs modules, ce qui est
+ * affiché est relu. Tableau affiché : relu au retour.
+ */
+window.addEventListener('atlas:mail-modifie', () => {
+  if (enTableau) { mailChange = true; return; }
+  refreshJourneeBanner(document.getElementById('journee-host'), { onInfo: showToast }).catch(() => { /* bandeau facultatif */ });
+  void majOngletCreer();
+  void currentPanel?.rafraichir?.();
+});
 
 /**
  * Thème : suit le thème d'Outlook quand Office.js le donne (fond du corps sombre ⇒ sombre), sinon
@@ -278,7 +300,7 @@ async function chargerPanneau(tabId: string, content: HTMLElement, userName: str
 
 /** Vrai tant que le volet montre le tableau de bord (le mode « Ce mail » est caché). */
 let enTableau = false;
-/** Le mail a changé pendant que le tableau était affiché : « Ce mail » se redessine au retour. */
+/** Le mail a changé, ou une action a été faite, pendant que le tableau était affiché : « Ce mail » se redessine au retour. */
 let mailChange = false;
 
 function ouvrirTableau(seance = false): void {

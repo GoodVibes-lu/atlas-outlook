@@ -512,7 +512,7 @@ export class CreateProjectPanel {
       showToast(`Projet #${escapeHtml(result.noProjet)} cree avec succes !`, 'success');
 
       // Link the current email to the new project
-      await this.linkCurrentEmail(result.id, result.noProjet);
+      const mailLie = await this.linkCurrentEmail(result.id, result.noProjet);
 
       // Show success state
       const formEl = document.getElementById('create-form')!;
@@ -521,7 +521,9 @@ export class CreateProjectPanel {
           <span class="eyebrow">${icon('check-circle', 12)}Projet créé</span>
           <h3 class="card-title">#${escapeHtml(result.noProjet)} ${this.escapeHtml(denomination)}</h3>
           <dl class="facts"><dt>Client</dt><dd>${this.escapeHtml(this.selectedClientName)}</dd></dl>
-          <p class="status-linked" style="margin-top:10px;">${icon('link', 14)}Ce mail est lié au projet</p>
+          ${mailLie
+            ? `<p class="status-linked" style="margin-top:10px;">${icon('link', 14)}Ce mail est lié au projet</p>`
+            : '<p class="agent-error" role="alert" style="margin-top:10px;">Projet créé, mais ce mail n\'a pas pu y être lié : lie-le depuis l\'onglet Lier.</p>'}
         </article>
       `;
     } catch (err) {
@@ -533,10 +535,10 @@ export class CreateProjectPanel {
 
   // ── Link current email to the newly created project ──
 
-  private async linkCurrentEmail(projetRecordId: string, noProjet: number): Promise<void> {
+  private async linkCurrentEmail(projetRecordId: string, noProjet: number): Promise<boolean> {
     try {
       const item = Office.context.mailbox.item;
-      if (!item || !item.itemId) return;
+      if (!item || !item.itemId) return false;
 
       const fullMessage = (await lireMailPourLiaison(item.itemId, (item as any).internetMessageId)).message;
 
@@ -551,9 +553,11 @@ export class CreateProjectPanel {
         this.userName + ' (Outlook)',
         direction,
       );
+      return true;
     } catch (err) {
+      // Le projet est créé : l'échec de la liaison est dit à la personne.
       console.warn('[CreateProject] Failed to link email:', err);
-      // Non-blocking: project was created, email link is best-effort
+      return false;
     }
   }
 

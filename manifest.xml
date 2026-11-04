@@ -30,7 +30,7 @@
            xsi:type="MailApp">
 
   <Id>4f0d857e-bcc2-4f63-bc08-322e21ec2acc</Id>
-  <Version>1.5.1</Version>
+  <Version>1.6.0</Version>
   <ProviderName>GOOD VIBES</ProviderName>
   <DefaultLocale>fr-FR</DefaultLocale>
   <DisplayName DefaultValue="ATLAS" />
@@ -421,35 +421,35 @@
         <bt:ShortStrings>
           <bt:String id="groupLabel" DefaultValue="ATLAS" />
           <bt:String id="readBtnLabel" DefaultValue="ATLAS" />
-          <bt:String id="readBtnTitle" DefaultValue="Ouvrir ATLAS" />
+          <bt:String id="readBtnTitle" DefaultValue="Ouvrir le volet ATLAS" />
           <bt:String id="composeBtnLabel" DefaultValue="ATLAS" />
           <bt:String id="composeBtnTitle" DefaultValue="Rédiger avec ATLAS" />
           <bt:String id="reunionBtnLabel" DefaultValue="Proposer un point" />
           <bt:String id="ctxMenuLabel" DefaultValue="ATLAS" />
           <bt:String id="ctxMenuTitle" DefaultValue="Actions ATLAS" />
-          <bt:String id="ctxLinkLabel" DefaultValue="Lier a un projet ATLAS" />
+          <bt:String id="ctxLinkLabel" DefaultValue="Lier à un projet ATLAS" />
           <bt:String id="ctxInfoLabel" DefaultValue="Voir le projet" />
-          <bt:String id="ctxCreateLabel" DefaultValue="Creer un projet" />
-          <bt:String id="doneBtnLabel" DefaultValue="Traite" />
-          <bt:String id="snoozeBtnLabel" DefaultValue="Reporter" />
+          <bt:String id="ctxCreateLabel" DefaultValue="Créer un projet" />
+          <bt:String id="doneBtnLabel" DefaultValue="Traité" />
+          <bt:String id="snoozeBtnLabel" DefaultValue="Plus tard" />
           <bt:String id="archiveBtnLabel" DefaultValue="Archiver" />
-          <bt:String id="reanalyzeBtnLabel" DefaultValue="Re-analyser" />
+          <bt:String id="reanalyzeBtnLabel" DefaultValue="Refaire le tri" />
           <bt:String id="projetGroupLabel" DefaultValue="Projet" />
           <bt:String id="tableauBtnLabel" DefaultValue="Tableau de bord" />
         </bt:ShortStrings>
         <bt:LongStrings>
           <bt:String id="readBtnDesc" DefaultValue="Ce que l'agent ATLAS a compris de ce mail, actions proposées, correspondant ; lier ou créer un projet" />
-          <bt:String id="composeBtnDesc" DefaultValue="Réponses rapides, brouillon automatique et templates ATLAS (adaptation de tonalité ARGO)" />
+          <bt:String id="composeBtnDesc" DefaultValue="Réponses rapides, brouillon et modèles ATLAS, avec le ton adapté par ARGO" />
           <bt:String id="reunionBtnDesc" DefaultValue="Proposer un point à l'ordre du jour de cette réunion (titre, durée, projet lié, pièce), ou confier le tien si tu es absent" />
           <bt:String id="ctxMenuDesc" DefaultValue="Lier, consulter ou créer un projet ATLAS depuis le menu contextuel" />
           <bt:String id="ctxLinkDesc" DefaultValue="Lier cet email à un projet existant dans ATLAS" />
           <bt:String id="ctxInfoDesc" DefaultValue="Afficher les informations du projet lié à cet email" />
           <bt:String id="ctxCreateDesc" DefaultValue="Créer un nouveau projet ATLAS à partir de cet email" />
-          <bt:String id="doneBtnDesc" DefaultValue="Marquer ce mail comme traité (tag vert ATLAS apparait dans l'inbox)" />
-          <bt:String id="snoozeBtnDesc" DefaultValue="Reporter ce mail à demain 8h (tag bleu ATLAS apparait dans l'inbox)" />
-          <bt:String id="archiveBtnDesc" DefaultValue="Archiver et ranger automatiquement ce mail dans son dossier habituel" />
-          <bt:String id="tableauBtnDesc" DefaultValue="Afficher le tableau de bord ATLAS dans le volet : boîte triée, priorités ARGO, équipe, rendez-vous et engagements" />
-          <bt:String id="reanalyzeBtnDesc" DefaultValue="Forcer une nouvelle analyse Claude (corrige une mauvaise classification)" />
+          <bt:String id="doneBtnDesc" DefaultValue="Marquer ce mail comme traité : il passe en lu et reste dans son dossier" />
+          <bt:String id="snoozeBtnDesc" DefaultValue="Le mail sort de « à traiter » et revient demain à 8 h" />
+          <bt:String id="archiveBtnDesc" DefaultValue="Ranger ce mail dans le dossier Archives (annulable dans le volet ATLAS)" />
+          <bt:String id="tableauBtnDesc" DefaultValue="Afficher le tableau de bord ATLAS dans le volet : boîte triée, priorités, équipe, rendez-vous et engagements" />
+          <bt:String id="reanalyzeBtnDesc" DefaultValue="Demander à ARGO un nouveau tri de ce mail : thème et urgence" />
         </bt:LongStrings>
       </Resources>
 

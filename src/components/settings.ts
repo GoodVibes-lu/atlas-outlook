@@ -1,6 +1,7 @@
 /**
- * Settings Panel · Réglages : profil, outils de la boîte (catégories, index des dossiers),
- * Diagnostic (origine, serveur ATLAS, jeton, dernières erreurs) et à propos.
+ * Settings Panel · Réglages : profil, assistant de boîte, Diagnostic en français clair et à propos.
+ * 04/11/2026 : plus de jeton collé à la main ; « Créer les catégories » et l'index local des dossiers
+ * (ils ne marchaient qu'avec ce jeton, et l'index ne servait à aucun écran) sont retirés.
  *
  * Plus de clé Anthropic ni de jeton Airtable (03/10/2026) : données ATLAS et ARGO passent par le
  * worker avec le compte Microsoft de l'utilisateur (cf. api/worker.ts).
@@ -8,20 +9,17 @@
  */
 
 import { showToast } from '../taskpane';
-import { scanMailboxBuildIndex } from '../api/scan-mailbox';
-import { indexStats, clearIndex } from '../api/sender-folder-index';
-import { createAtlasCategoriesVerbose } from '../api/graph';
-import { persistKey, readGraphToken, saveGraphToken } from '../api/roaming-storage';
+import { persistKey } from '../api/roaming-storage';
 import { escapeHtml } from '../utils/html';
-import { getDiag, humanError, noteDiag } from '../api/net';
+import { getDiag, humanError } from '../api/net';
 import { callAtlasWorker, resetWorkerToken } from '../api/worker';
 import { icon } from '../ui/icons';
 import { inlineLoadingHtml } from '../ui/states';
 import { monterReglagesAssistant } from './assistant-inbox-reglages';
 import { monterAutonomie } from './carte-pret';
 
-/** Version affichée (manifeste 1.4.0 : menu « Tableau de bord », 07/10/2026). */
-const ADDIN_VERSION = '1.4.0 · tableau de bord en fenêtre, 07/10/2026';
+/** Version affichée : la même que manifest.xml. */
+const ADDIN_VERSION = '1.6.0';
 
 export class SettingsPanel {
   private container: HTMLElement;
@@ -34,7 +32,6 @@ export class SettingsPanel {
   }
 
   private render(): void {
-    const graphToken = readGraphToken();
     // Pré-rempli avec le profil Outlook (plus d'écran de configuration initiale).
     const profile = (() => { try { return Office.context?.mailbox?.userProfile; } catch { return undefined; } })();
     const userName = localStorage.getItem('atlas_addin_user_name') || profile?.displayName || '';
@@ -54,50 +51,11 @@ export class SettingsPanel {
           </div>
           <p class="help">Projets, liaisons et ARGO passent par le serveur ATLAS avec ton compte Microsoft : aucune clé à saisir ici.</p>
 
-          <details class="disclosure">
-            <summary>${icon('chevron-right', 14)}Accès avancé à la boîte (Outlook Mac)</summary>
-            <div class="disclosure-body">
-              <label class="form-label" for="setting-graph">Jeton Microsoft Graph</label>
-              <textarea class="form-input mono" id="setting-graph" rows="3" placeholder="Coller le jeton ici">${escapeHtml(graphToken)}</textarea>
-              <p class="help">Outlook Mac ne laisse pas toujours ATLAS lire la liste de tes dossiers : sans ce jeton, l'apprentissage des dossiers ne marche pas sur ce poste.
-              Dans ATLAS desktop, ouvre la console (Cmd+Opt+I), tape <code>copy(localStorage.getItem('atlas_ms_access_token'))</code> puis colle ici.
-              Le jeton dure environ une heure et n'est gardé que pour cette session.</p>
-            </div>
-          </details>
-
           <button class="btn btn-primary btn-block" id="save-settings-btn">${icon('check', 14)}Enregistrer</button>
         </section>
 
-        <section class="section" aria-labelledby="set-outils">
-          <h2 class="section-heading" id="set-outils">Outils de la boîte</h2>
-
-          <div class="tool-row">
-            <div class="tool-row-icon">${icon('tag', 18)}</div>
-            <div class="tool-row-body">
-              <p class="tool-row-title">Catégories ATLAS dans Outlook</p>
-              <p class="help">Crée les 20 catégories (14 thèmes ARGO et 6 états) pour voir les étiquettes dans ta liste de mails. À faire une fois.</p>
-              <button class="btn btn-secondary btn-sm" id="create-cats-btn">${icon('tag', 14)}Créer les catégories</button>
-              <div id="cats-result" class="tool-row-result" aria-live="polite"></div>
-            </div>
-          </div>
-
-          <div class="tool-row">
-            <div class="tool-row-icon">${icon('folder', 18)}</div>
-            <div class="tool-row-body">
-              <p class="tool-row-title">Où tu ranges chaque expéditeur</p>
-              <div id="index-stats" class="help">${this.renderIndexStats()}</div>
-              <p class="help">Parcourt ta boîte pour apprendre tes dossiers habituels (30 secondes à 2 minutes). L'index s'enrichit ensuite à chaque rangement.</p>
-              <div class="btn-row">
-                <button class="btn btn-secondary btn-sm" id="scan-mailbox-btn">${icon('search', 14)}Analyser ma boîte</button>
-                <button class="btn btn-ghost btn-sm" id="clear-index-btn">Vider l'index</button>
-              </div>
-              <div id="scan-progress" class="tool-row-result" aria-live="polite" hidden></div>
-            </div>
-          </div>
-        </section>
-
         <section class="section" aria-labelledby="set-assistant">
-          <h2 class="section-heading" id="set-assistant">Assistant inbox</h2>
+          <h2 class="section-heading" id="set-assistant">Assistant de boîte</h2>
           <div id="autonomie-reglages" class="tool-row-body"></div>
           <div id="assistant-inbox-reglages"></div>
         </section>
@@ -106,7 +64,7 @@ export class SettingsPanel {
           <details class="disclosure" id="diag-details">
             <summary>${icon('activity', 14)}Diagnostic</summary>
             <div class="disclosure-body">
-              <p class="help">À transmettre à Charles en cas de souci. Aucun contenu de mail n'y figure.</p>
+              <p class="help">« Copier » prend le détail, à transmettre en cas de souci. Aucun contenu de mail n'y figure.</p>
               <dl class="diag-list" id="diag-list"></dl>
               <div class="btn-row">
                 <button class="btn btn-secondary btn-sm" id="diag-test">${icon('refresh', 14)}Tester la connexion</button>
@@ -129,65 +87,6 @@ export class SettingsPanel {
     if (assistant) monterReglagesAssistant(assistant);
     const autonomie = document.getElementById('autonomie-reglages');
     if (autonomie) monterAutonomie(autonomie, showToast);
-
-    document.getElementById('create-cats-btn')?.addEventListener('click', async () => {
-      const btn = document.getElementById('create-cats-btn') as HTMLButtonElement;
-      const out = document.getElementById('cats-result');
-      btn.disabled = true;
-      btn.innerHTML = inlineLoadingHtml('Création en cours…');
-      if (out) out.textContent = '';
-      try {
-        const r = await createAtlasCategoriesVerbose();
-        const parts = [`${r.created} créée${r.created > 1 ? 's' : ''}`, `${r.existed} déjà présente${r.existed > 1 ? 's' : ''}`];
-        if (r.failed > 0) parts.push(`${r.failed} en échec`);
-        if (out) out.textContent = parts.join(' · ');
-        if (r.created > 0) showToast(`${r.created} catégories créées dans Outlook`, 'success');
-        else if (r.existed > 0 && r.failed === 0) showToast('Toutes les catégories existent déjà', 'info');
-        else showToast('Outlook n\'a pas accepté la création des catégories : voir Diagnostic.', 'error');
-        if (r.errors.length) noteDiag({ at: Date.now(), service: 'outlook', label: 'catégories', status: 0, ms: 0, kind: 'requete', detail: r.errors.slice(0, 3).join(' | ') });
-      } catch (e) {
-        if (out) out.textContent = humanError(e);
-        showToast(humanError(e), 'error');
-      } finally {
-        btn.disabled = false;
-        btn.innerHTML = `${icon('refresh', 14)}Recréer les catégories`;
-        this.renderDiag();
-      }
-    });
-
-    document.getElementById('scan-mailbox-btn')?.addEventListener('click', async () => {
-      const btn = document.getElementById('scan-mailbox-btn') as HTMLButtonElement;
-      const progDiv = document.getElementById('scan-progress');
-      btn.disabled = true;
-      btn.innerHTML = inlineLoadingHtml('Analyse en cours…');
-      if (progDiv) { progDiv.hidden = false; progDiv.textContent = 'Préparation…'; }
-      try {
-        const r = await scanMailboxBuildIndex((p) => {
-          if (progDiv) {
-            progDiv.textContent = `${p.foldersScanned} / ${p.foldersTotal} dossiers · ${p.mailsIndexed} mails · ${p.currentFolder.slice(0, 30)}`;
-          }
-        });
-        showToast(`Analyse terminée : ${r.foldersScanned} dossiers, ${r.mailsIndexed} mails`, 'success');
-        const stats = document.getElementById('index-stats');
-        if (stats) stats.innerHTML = this.renderIndexStats();
-        if (progDiv) progDiv.hidden = true;
-      } catch (e) {
-        if (progDiv) progDiv.textContent = humanError(e);
-        showToast(humanError(e), 'error');
-      } finally {
-        btn.disabled = false;
-        btn.innerHTML = `${icon('refresh', 14)}Relancer l'analyse`;
-      }
-    });
-
-    document.getElementById('clear-index-btn')?.addEventListener('click', () => {
-      if (confirm('Vider tout l\'index des expéditeurs et de leurs dossiers ?')) {
-        clearIndex();
-        showToast('Index vidé', 'info');
-        const stats = document.getElementById('index-stats');
-        if (stats) stats.innerHTML = this.renderIndexStats();
-      }
-    });
 
     // Diagnostic : lu à l'ouverture du bloc (et après un test).
     document.getElementById('diag-details')?.addEventListener('toggle', () => this.renderDiag());
@@ -223,23 +122,17 @@ export class SettingsPanel {
     const d = getDiag();
     const fmt = (t: number) => (t ? new Date(t).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '');
     const tokenState = d.token.until > Date.now()
-      ? `valide jusqu'à ${fmt(d.token.until)} (${d.token.source === 'naa' ? 'connexion automatique' : 'SSO Office'})`
-      : d.token.lastError ? `échec à ${fmt(d.token.lastErrorAt)}` : 'pas encore demandé';
+      ? `active jusqu'à ${fmt(d.token.until)}`
+      : d.token.lastError ? `échec à ${fmt(d.token.lastErrorAt)}` : 'pas encore demandée';
     const rows: Array<[string, string]> = [
-      ['Origine', d.origin || '?'],
       ['Serveur ATLAS', d.workerUrl],
       ['Réseau', d.online ? 'en ligne' : 'hors ligne'],
-      ['Outlook', [d.host, d.platform, d.version].filter(Boolean).join(' · ') || '?'],
-      ['Connexion automatique', d.token.naaSupported === null ? '?' : d.token.naaSupported ? 'proposée' : 'non proposée'],
-      ['Jeton', tokenState],
+      ['Outlook', [d.host, d.platform, d.version].filter(Boolean).join(' · ') || 'non reconnu'],
+      ['Connexion à ton compte', tokenState],
     ];
-    if (d.token.lastError) rows.push(['Détail jeton', d.token.lastError.slice(0, 220)]);
     if (d.lastError) {
-      rows.push(['Dernière erreur', `${fmt(d.lastError.at)} · ${d.lastError.label} · ${d.lastError.status ? `HTTP ${d.lastError.status}` : 'sans réponse'} · ${d.lastError.kind}`]);
-      if (d.lastError.detail) rows.push(['Détail', d.lastError.detail.slice(0, 220)]);
-    } else rows.push(['Dernière erreur', 'aucune']);
-    const recents = d.recent.slice(0, 6).map(r => `${fmt(r.at)} ${r.label} ${r.status || 'sans réponse'} ${r.ms} ms`).join('\n');
-    if (recents) rows.push(['Derniers appels', recents]);
+      rows.push(['Dernier problème', `${fmt(d.lastError.at)} · ${d.lastError.status ? 'refusé par le serveur' : 'le serveur n\'a pas répondu'}`]);
+    } else rows.push(['Dernier problème', 'aucun']);
     dl.innerHTML = rows.map(([k, v]) => `<dt>${escapeHtml(k)}</dt><dd>${escapeHtml(v)}</dd>`).join('');
   }
 
@@ -257,7 +150,6 @@ export class SettingsPanel {
   private saveSettings(): void {
     const name = (document.getElementById('setting-name') as HTMLInputElement).value.trim();
     const email = (document.getElementById('setting-email') as HTMLInputElement).value.trim();
-    const graph = (document.getElementById('setting-graph') as HTMLTextAreaElement).value.trim();
 
     if (!name || !email) {
       showToast('Indique ton nom et ton adresse e-mail.', 'error');
@@ -270,19 +162,8 @@ export class SettingsPanel {
       persistKey('atlas_addin_user_name', name),
       persistKey('atlas_addin_user_email', email),
     ]).catch((e) => console.warn('[Settings] persistKey failed:', e));
-    saveGraphToken(graph); // session seulement
-
     showToast('Réglages enregistrés', 'success');
     this.onSave();
-  }
-
-  private renderIndexStats(): string {
-    const s = indexStats();
-    if (s.senders === 0 && s.domains === 0) {
-      return 'Index vide : lance une analyse pour commencer.';
-    }
-    const lastUpdate = s.lastUpdate ? new Date(s.lastUpdate).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) : 'jamais';
-    return `<strong>${s.senders}</strong> expéditeurs · <strong>${s.domains}</strong> domaines · <strong>${s.totalMails}</strong> mails · mis à jour le ${escapeHtml(lastUpdate)}`;
   }
 
   destroy(): void {

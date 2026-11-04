@@ -2,15 +2,15 @@
  * Link Panel — Link current email to a projet/tiers/contact
  */
 
-import { getLinkedConversationIds, getAllLinkedEmailIds, linkEmailToProject, linkEmailToContact, getAllProjets, resolveClientIdInProjetsBase } from '../api/airtable';
+import { getAllLinkedEmailIds, linkEmailToProject, linkEmailToContact, linkEmailToTiers, resolveClientIdInProjetsBase } from '../api/airtable';
 import { lireMailPourLiaison } from '../api/mail-liaison';
 import { renderClasserOutlook } from './agent-dossiers';
-import { fetchProjetDuMail } from '../api/parite';
+import { boiteDuMail, lireProjetDuMail, paramsMailCourant, statutDuProjet, type StatutProjetDuMail } from '../api/vue-mail';
 import { convertToRestId } from '../api/graph';
 import { summarizeEmail } from '../api/argo';
 import { SearchPicker } from './search-picker';
 import type { SearchResult } from '../types';
-import { showToast } from '../taskpane';
+import { infoVolet, showToast } from '../taskpane';
 import { escapeHtml } from '../utils/html';
 import { loadingHtml, inlineLoadingHtml, emptyHtml, errorHtml, renderError } from '../ui/states';
 import { icon } from '../ui/icons';
@@ -31,8 +31,9 @@ export class LinkPanel {
   private container: HTMLElement;
   private userName: string;
   private emailInfo: EmailInfo | null = null;
-  /** Projet auquel le mail est lié dans ATLAS (fil lié ou appris), affiché en tête du panneau. */
+  /** Projet du mail (lecture unique) et son statut : « lié » seulement s'il l'est. */
   private projetLie: { id: string; libelle: string } | null = null;
+  private statutProjet: StatutProjetDuMail | null = null;
   private isPrive = false;
   private searchPicker: SearchPicker | null = null;
   private searchExpanded = false;
@@ -138,36 +139,22 @@ export class LinkPanel {
         isAlreadyLinked: false,
       };
 
-      // Check if already linked
+      // Lié dans ATLAS (à un projet ou un contact)
       const { graphIds, internetIds } = await getAllLinkedEmailIds();
       const restId = convertToRestId(itemId);
       if (graphIds.has(restId) || (internetMessageId && internetIds.has(internetMessageId))) {
         this.emailInfo.isAlreadyLinked = true;
       }
-      // Projet lié (07/10/2026, retour de Charles : « on ne voit nulle part à quel projet il est lié ») :
-      // même source que l'Inbox ATLAS (fil lié dans ATLAS, sinon fil appris par l'agent).
-      this.projetLie = null;
-      if (internetMessageId) {
-        this.projetLie = await fetchProjetDuMail(internetMessageId).catch(() => null);
-        if (this.projetLie) this.emailInfo.isAlreadyLinked = true;
-      }
+      // Projet du mail : la lecture unique, la même qu'en Ce mail, Classer et Projet.
+      const params = paramsMailCourant();
+      const lu = params ? await lireProjetDuMail(params).catch(() => null) : null;
+      this.projetLie = lu ? { id: lu.id, libelle: lu.libelle } : null;
+      this.statutProjet = lu ? statutDuProjet(lu) : null;
+      this.dessinerEtat(card);
+      // Mail lié ou retenu : « Classer » dans le dossier Outlook du projet, comme l'Inbox ATLAS.
+      if (this.projetLie && this.statutProjet !== 'propose' && internetMessageId) this.afficherClassement(internetMessageId, this.projetLie);
 
-      // Render email info
-      card.innerHTML = `
-        <div class="email-card-subject">${this.escapeHtml(this.emailInfo.subject)}</div>
-        <dl class="facts">
-          <dt>De</dt><dd>${this.escapeHtml(this.emailInfo.from || this.emailInfo.fromEmail)}${this.emailInfo.from ? `<br/><span class="meta">${this.escapeHtml(this.emailInfo.fromEmail)}</span>` : ''}</dd>
-          <dt>À</dt><dd>${this.escapeHtml(this.emailInfo.to)}</dd>
-        </dl>
-        ${this.projetLie
-          ? `<p class="status-linked" style="margin-top:10px;">${icon('check-circle', 14)}Lié au projet ${this.escapeHtml(this.projetLie.libelle)}</p>`
-          : this.emailInfo.isAlreadyLinked ? `<p class="status-linked" style="margin-top:10px;">${icon('check-circle', 14)}Déjà lié dans ATLAS</p>` : ''}
-      `;
-      // Mail déjà lié à un projet : « Classer » dans le dossier Outlook du projet, comme l'Inbox ATLAS.
-      if (this.projetLie && internetMessageId) this.afficherClassement(internetMessageId, this.projetLie);
-
-      // Auto-detect project from subject (#NNN)
-      await this.autoDetect();
+      this.afficherProposition();
 
       // Generate AI summary (non-blocking)
       this.loadAiSummary();
@@ -202,90 +189,84 @@ export class LinkPanel {
         el.style.display = 'block';
         content.textContent = summary;
       }
-    } catch { /* non-blocking */ }
+    } catch { /* résumé facultatif : l'onglet marche sans lui */ }
   }
 
-  private async autoDetect(): Promise<void> {
+  /** En-tête du panneau : le mail et son état, d'après la lecture unique. */
+  private dessinerEtat(card: HTMLElement): void {
     if (!this.emailInfo) return;
+    const libelle = this.escapeHtml(this.projetLie?.libelle);
+    const etat = this.statutProjet === 'lie' ? `<p class="status-linked" style="margin-top:10px;">${icon('check-circle', 14)}Lié au projet ${libelle}</p>`
+      : this.statutProjet === 'retenu' ? `<p class="agent-muted" style="margin-top:10px;">${icon('info', 14)} Projet ${libelle} retenu pour ce fil, pas encore lié.</p>`
+      : this.emailInfo.isAlreadyLinked ? `<p class="status-linked" style="margin-top:10px;">${icon('check-circle', 14)}Mail déjà lié dans ATLAS, sans projet</p>`
+      : '';
+    card.innerHTML = `
+      <div class="email-card-subject">${this.escapeHtml(this.emailInfo.subject)}</div>
+      <dl class="facts">
+        <dt>De</dt><dd>${this.escapeHtml(this.emailInfo.from || this.emailInfo.fromEmail)}${this.emailInfo.from ? `<br/><span class="meta">${this.escapeHtml(this.emailInfo.fromEmail)}</span>` : ''}</dd>
+        <dt>À</dt><dd>${this.escapeHtml(this.emailInfo.to)}</dd>
+      </dl>
+      ${etat}
+    `;
+  }
 
-    const autoSection = document.getElementById('auto-suggestions')!;
-    const autoContent = document.getElementById('auto-suggestion-content')!;
-    const searchToggleSection = document.getElementById('search-toggle-section')!;
-    const directContainer = document.getElementById('search-direct-container')!;
-
-    // 1. Check #NNN in subject
-    const projetMatch = this.emailInfo.subject.match(/#\s*(\d{2,4})/);
-    if (projetMatch) {
-      const noProjet = projetMatch[1];
-      const projets = await getAllProjets();
-      const found = projets.find(p => String(p.noProjet) === noProjet);
-      if (found) {
-        autoSection.style.display = 'block';
-        // Hide direct search, show collapsible toggle instead
-        directContainer.style.display = 'none';
-        searchToggleSection.style.display = 'block';
-
-        const isLinked = this.projetLie ? this.projetLie.id === found.id : this.emailInfo.isAlreadyLinked;
-
-        autoContent.innerHTML = `
-          <section class="section" aria-labelledby="lk-h-det">
-            <h2 class="section-heading" id="lk-h-det">Projet repéré dans l'objet</h2>
-            <article class="card detected-project-card">
-              <span class="eyebrow">${icon('folder', 12)}Projet #${this.escapeHtml(found.noProjet)}</span>
-              <h3 class="card-title">${this.escapeHtml(found.denomination)}</h3>
-              ${found.client || found.enCharge ? `<dl class="facts">${found.client ? `<dt>Client</dt><dd>${this.escapeHtml(found.client)}</dd>` : ''}${found.enCharge ? `<dt>En charge</dt><dd>${this.escapeHtml(found.enCharge)}</dd>` : ''}</dl>` : ''}
-              <div class="card-foot">
-                ${isLinked
-                  ? `<p class="status-linked">${icon('check-circle', 14)}Ce mail est déjà lié à ce projet</p>`
-                  : `<button type="button" class="btn btn-primary btn-block" id="auto-link-btn">${icon('link', 14)}Lier ce mail au projet #${this.escapeHtml(noProjet)}</button>`
-                }
-              </div>
-            </article>
-          </section>
-        `;
-
-        if (!isLinked) {
-          document.getElementById('auto-link-btn')?.addEventListener('click', () => {
-            this.handleLink({ type: 'projet', id: found.id, label: found.denomination, detail: found.client });
-          });
-        }
-        return;
-      }
+  /** Projet proposé ou retenu : un clic le lie. Déjà lié : rien à proposer, la recherche reste repliée. */
+  private afficherProposition(): void {
+    const autoSection = document.getElementById('auto-suggestions');
+    const autoContent = document.getElementById('auto-suggestion-content');
+    const searchToggleSection = document.getElementById('search-toggle-section');
+    const directContainer = document.getElementById('search-direct-container');
+    if (!autoSection || !autoContent || !searchToggleSection || !directContainer) return;
+    const p = this.projetLie;
+    if (!p) {
+      autoSection.style.display = 'none';
+      directContainer.style.display = 'block';
+      searchToggleSection.style.display = 'none';
+      return;
     }
+    directContainer.style.display = 'none';
+    searchToggleSection.style.display = 'block';
+    if (this.statutProjet === 'lie') { autoSection.style.display = 'none'; autoContent.innerHTML = ''; return; }
+    autoSection.style.display = 'block';
+    autoContent.innerHTML = `
+      <section class="section" aria-labelledby="lk-h-det">
+        <h2 class="section-heading" id="lk-h-det">${this.statutProjet === 'retenu' ? 'Projet retenu pour ce fil' : 'Projet proposé par ATLAS'}</h2>
+        <article class="card detected-project-card">
+          <h3 class="card-title">${this.escapeHtml(p.libelle)}</h3>
+          <div class="card-foot">
+            <button type="button" class="btn btn-primary btn-block" id="auto-link-btn">${icon('link', 14)}Lier ce mail au projet</button>
+          </div>
+        </article>
+      </section>
+    `;
+    document.getElementById('auto-link-btn')?.addEventListener('click', () => {
+      void this.handleLink({ type: 'projet', id: p.id, label: p.libelle, detail: '' });
+    });
+  }
 
-    // 2. Check conversation ID
-    if (this.emailInfo.conversationId) {
-      const convMap = await getLinkedConversationIds();
-      const match = convMap.get(this.emailInfo.conversationId);
-      if (match) {
-        autoSection.style.display = 'block';
-        // Hide direct search, show collapsible toggle
-        directContainer.style.display = 'none';
-        searchToggleSection.style.display = 'block';
-
-        autoContent.innerHTML = `
-          <section class="section" aria-labelledby="lk-h-conv">
-            <h2 class="section-heading" id="lk-h-conv">Fil déjà lié à un projet</h2>
-            <article class="card detected-project-card">
-              <span class="eyebrow">${icon('mail', 12)}Même conversation</span>
-              <h3 class="card-title">${this.escapeHtml(match.projetName)}</h3>
-              <p class="help">Un mail précédent de ce fil est déjà rattaché à ce projet.</p>
-              <div class="card-foot">
-                <button type="button" class="btn btn-primary btn-block" id="auto-conv-btn">${icon('link', 14)}Lier ce mail au projet</button>
-              </div>
-            </article>
-          </section>
-        `;
-        document.getElementById('auto-conv-btn')?.addEventListener('click', () => {
-          this.handleLink({ type: 'projet', id: match.projetId, label: match.projetName, detail: '' });
-        });
-        return;
-      }
+  /** Après une écriture réussie : état du mail relu. La zone du résultat (Classer, Annuler) reste en place. */
+  async rafraichir(): Promise<void> {
+    const card = document.getElementById('email-info-card');
+    if (!card || !this.emailInfo) return;
+    const params = paramsMailCourant();
+    const lu = params ? await lireProjetDuMail(params).catch(() => null) : null;
+    const statut = lu ? statutDuProjet(lu) : null;
+    if (!document.getElementById('email-info-card')) return;
+    const memes = this.projetLie?.id === lu?.id && this.statutProjet === statut;
+    this.projetLie = lu ? { id: lu.id, libelle: lu.libelle } : null;
+    this.statutProjet = statut;
+    if (!lu) {
+      const { graphIds, internetIds } = await getAllLinkedEmailIds().catch(() => ({ graphIds: new Set<string>(), internetIds: new Set<string>() }));
+      this.emailInfo.isAlreadyLinked = graphIds.has(convertToRestId(this.emailInfo.itemId)) || (!!this.emailInfo.internetMessageId && internetIds.has(this.emailInfo.internetMessageId));
     }
-
-    // No auto-detection — show direct search, hide collapsible toggle
-    directContainer.style.display = 'block';
-    searchToggleSection.style.display = 'none';
+    this.dessinerEtat(card);
+    if (memes) return;
+    const zone = document.getElementById('link-classer');
+    if (zone && !zone.querySelector('button[data-annuler-rangement]:not(:disabled)')) zone.remove();
+    const recherche = document.getElementById('link-search-section');
+    if (recherche) recherche.style.display = '';
+    this.afficherProposition();
+    if (this.projetLie && statut !== 'propose' && this.emailInfo.internetMessageId && !document.getElementById('link-classer')) this.afficherClassement(this.emailInfo.internetMessageId, this.projetLie);
   }
 
   private async handleLink(result: SearchResult): Promise<void> {
@@ -311,16 +292,15 @@ export class LinkPanel {
       if (result.type === 'projet') {
         await linkEmailToProject(fullMessage, result.id, this.userName + ' (Outlook)', direction, undefined, priveOpts);
       } else if (result.type === 'tiers') {
+        // Jamais de succès annoncé sans écriture : client introuvable = erreur dite, rien de lié.
         const tiersId = await resolveClientIdInProjetsBase(result.label);
-        if (tiersId) {
-          await linkEmailToProject(fullMessage, '', this.userName + ' (Outlook)', direction, tiersId, priveOpts);
-        }
+        if (!tiersId) throw new Error(`Ce client n'a pas été retrouvé dans ATLAS : rien n'a été lié.`);
+        await linkEmailToTiers(fullMessage, tiersId, this.userName + ' (Outlook)', direction, priveOpts);
       } else if (result.type === 'contact') {
         await linkEmailToContact(fullMessage, result.label, this.userName + ' (Outlook)', direction, result.detail, priveOpts);
       }
 
       statusEl.innerHTML = `<p class="status-linked">${icon('check-circle', 14)}Mail lié à ${this.escapeHtml(result.label)}</p>`;
-      showToast(`Email lié à ${result.label}`, 'success');
 
       // Hide search section
       document.getElementById('link-search-section')!.style.display = 'none';
@@ -328,12 +308,11 @@ export class LinkPanel {
 
       // Offer to file in Outlook folder if mapping exists
       // Classement dans Outlook, comme l'Inbox ATLAS après une liaison.
-      if (result.type === 'projet') this.projetLie = { id: result.id, libelle: result.label };
+      if (result.type === 'projet') { this.projetLie = { id: result.id, libelle: result.label }; this.statutProjet = 'lie'; }
       this.afficherClassement(fullMessage.internetMessageId || this.emailInfo.internetMessageId || '', this.projetLie || undefined);
 
     } catch (err) {
-      statusEl.innerHTML = errorHtml(err, { title: 'Liaison impossible', retry: false, compact: true });
-      showToast('Erreur de liaison', 'error');
+      statusEl.innerHTML = errorHtml(err, { title: 'Liaison impossible : rien n\'a été lié', retry: false, compact: true });
     }
   }
 
@@ -355,7 +334,9 @@ export class LinkPanel {
       zone.style.marginTop = '10px';
       statusEl.appendChild(zone);
     }
-    renderClasserOutlook(zone, { messageId: internetMessageId, mailbox: '', onInfo: showToast, ...(projet ? { projetId: projet.id, projetLibelle: projet.libelle } : {}) });
+    const dessiner = (mailbox: string, z: HTMLElement) => renderClasserOutlook(z, { messageId: internetMessageId, mailbox, onInfo: infoVolet, secondaire: this.statutProjet !== 'lie', ...(projet ? { projetId: projet.id, projetLibelle: projet.libelle, projetStatut: this.statutProjet || 'lie' } : {}) });
+    const z = zone;
+    void boiteDuMail(paramsMailCourant()).then(mb => { if (z.isConnected) dessiner(mb, z); });
   }
 
   // ── Office.js helpers ──

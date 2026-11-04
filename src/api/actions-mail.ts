@@ -1,16 +1,15 @@
 /**
- * actions-mail.ts · « Traité », « Demain 8 h », « Archiver » pour le mail ouvert, par le WORKER
+ * actions-mail.ts · « Traité », « Plus tard », « Archiver » pour le mail ouvert, par le WORKER
  * (lot 1 « vitesse », 09/10/2026).
  *
- * Les boutons du ruban (commands.ts) et l'onglet « Classer » (ia-panel.ts) passaient par le jeton de
- * boîte du complément (graph.ts › getApiContext : catégories Outlook, déplacement dans le dossier),
- * que Microsoft ne donne plus : ils échouaient, souvent après une longue attente. Tout passe
- * maintenant par le worker, dans la boîte de la personne (règle rangementClicAutorise : clic de la
- * propriétaire dans SA boîte personnelle) :
- *   - Traité  : fiche de tri ATLAS « Traité » (si elle existe) + mail marqué lu (agent/assistant/groupe) ;
- *   - Demain  : « répondre plus tard » de l'agent (agent/plus-tard, demain 8 h, jours ouvrés) + fiche « Reporté » ;
+ * Les boutons du ruban (commands.ts) et l'onglet « Tri » (ia-panel.ts) passent par le worker, dans la
+ * boîte du mail (règle rangementClicAutorise) :
+ *   - Traité : fiche de tri ATLAS « Traité » (si elle existe) + mail marqué lu (agent/assistant/groupe).
+ *     Le mail reste dans son dossier : c'est dit.
+ *   - Plus tard : agent/plus-tard (demain 8 h, jours ouvrés) + fiche « Plus tard ». Boîte personnelle seulement.
  *   - Archiver : rangé dans « Archives » par le worker (annulable) + fiche « Archivé ».
- * Chaque action réussit si au moins une des deux voies a marché ; sinon une phrase lisible.
+ * Une écriture qui échoue est dite (04/11/2026) : `partiel` quand une seule des deux voies a marché ;
+ * les deux en échec : une erreur, jamais de succès annoncé.
  */
 import { archiveTag, getEmailTagByConversationId, getEmailTagByEmailId, markTagDone, snoozeTag, type EmailTag } from './airtable';
 import { workerRequest } from './worker';
@@ -23,13 +22,17 @@ export interface MailCourant {
   /** Id REST (Graph) du mail, clé des fiches de tri ATLAS. */
   restId: string;
   conversationId: string;
+  /** Boîte du mail quand elle n'est pas celle de la personne (good@). */
+  mailbox?: string;
 }
 
 export interface ResultatAction {
-  /** Phrase courte pour la personne. */
+  /** Phrase courte pour la personne : ce qui a été fait, et ce qui ne l'a pas été. */
   message: string;
   /** Action annulable par agent/annuler (archivage). */
   actionId?: string;
+  /** Une seule des deux écritures a réussi : la phrase dit laquelle. */
+  partiel?: boolean;
 }
 
 /** Fiche de tri ATLAS du mail (par id REST, sinon par fil) ; null si aucune. */
@@ -41,41 +44,58 @@ export async function ficheDeTri(m: Pick<MailCourant, 'restId' | 'conversationId
 
 const INCONNU = 'ATLAS ne connaît pas encore ce mail : ouvre le panneau ATLAS, puis réessaie dans un instant.';
 
-async function groupe(action: 'archiver' | 'marquer-lu', messageId: string): Promise<{ actionIds?: string[]; dossier?: { chemin: string } } | null> {
-  if (!messageId) return null;
+/**
+ * La fiche trouvée par le fil peut être celle d'un AUTRE mail du fil : une action sur ce mail ne doit
+ * pas la marquer. Fiche sans identifiant de mail : prise telle quelle.
+ */
+function ficheDuMail(m: Pick<MailCourant, 'restId'>, fiche: EmailTag | null): EmailTag | null {
+  return fiche && (!fiche.emailId || !m.restId || fiche.emailId === m.restId) ? fiche : null;
+}
+
+type ReponseGroupe = { faits?: number; echecs?: number; actionIds?: string[]; dossier?: { chemin: string } };
+
+/** Écriture par le worker : le résultat, ou le motif de l'échec. */
+async function groupe(action: 'archiver' | 'marquer-lu', m: MailCourant, o: { traite?: boolean } = {}): Promise<{ ok: ReponseGroupe | null; motif: string }> {
+  if (!m.messageId) return { ok: null, motif: INCONNU };
   try {
-    return await workerRequest<{ actionIds?: string[]; dossier?: { chemin: string } }>('POST', 'agent/assistant/groupe', { action, messageIds: [messageId] }, { timeoutMs: 30_000 });
+    const r = await workerRequest<ReponseGroupe>('POST', 'agent/assistant/groupe', { action, messageIds: [m.messageId], ...(m.mailbox ? { mailbox: m.mailbox } : {}), ...(o.traite ? { traite: true } : {}) }, { timeoutMs: 30_000 });
+    if (r && r.faits === 0) return { ok: null, motif: INCONNU };
+    return { ok: r, motif: '' };
   } catch (e) {
-    console.warn(`[actions-mail] ${action} :`, humanError(e));
-    return null;
+    return { ok: null, motif: humanError(e) };
   }
 }
 
 export async function marquerTraite(m: MailCourant, tag?: EmailTag | null): Promise<ResultatAction> {
-  const fiche = tag === undefined ? await ficheDeTri(m) : tag;
-  const [okFiche, lu] = await Promise.all([fiche ? markTagDone(fiche.id) : Promise.resolve(false), groupe('marquer-lu', m.messageId)]);
-  if (!okFiche && !lu) throw new Error(INCONNU);
+  const fiche = ficheDuMail(m, tag === undefined ? await ficheDeTri(m) : tag);
+  const [okFiche, lu] = await Promise.all([fiche ? markTagDone(fiche.id) : Promise.resolve(false), groupe('marquer-lu', m, { traite: true })]);
+  if (!okFiche && !lu.ok) throw new Error(lu.motif || INCONNU);
   invalidateJournee();
-  return { message: 'Traité' };
+  if (!lu.ok) return { message: 'Noté traité dans ATLAS, mais pas marqué lu dans Outlook : réessaie.', partiel: true };
+  if (fiche && !okFiche) return { message: 'Marqué lu dans Outlook, mais le tri ATLAS n\'a pas suivi : réessaie.', partiel: true };
+  return { message: 'Traité : marqué lu. Le mail reste dans son dossier.' };
 }
 
 export async function reporterDemain(m: MailCourant, tag?: EmailTag | null): Promise<ResultatAction> {
-  const fiche = tag === undefined ? await ficheDeTri(m) : tag;
+  const fiche = ficheDuMail(m, tag === undefined ? await ficheDeTri(m) : tag);
+  let motif = '';
   const plusTard = m.messageId
     ? workerRequest<{ jusqua?: string }>('POST', 'agent/plus-tard', { messageId: m.messageId, quand: 'demain' }, { timeoutMs: 30_000 })
-      .then(() => true, (e) => { console.warn('[actions-mail] plus tard :', humanError(e)); return false; })
+      .then(() => true, (e) => { motif = humanError(e); return false; })
     : Promise.resolve(false);
   const [okFiche, okAgent] = await Promise.all([fiche ? snoozeTag(fiche.id) : Promise.resolve(false), plusTard]);
-  if (!okFiche && !okAgent) throw new Error(INCONNU);
+  if (!okFiche && !okAgent) throw new Error(motif || INCONNU);
   invalidateJournee();
-  return { message: 'Reporté à demain 8 h' };
+  if (!okAgent) return { message: 'Noté dans ATLAS, mais le mail ne reviendra pas seul demain : réessaie.', partiel: true };
+  return { message: 'Plus tard : le mail revient demain à 8 h.' };
 }
 
 export async function archiverMail(m: MailCourant, tag?: EmailTag | null): Promise<ResultatAction> {
-  const fiche = tag === undefined ? await ficheDeTri(m) : tag;
-  const [okFiche, r] = await Promise.all([fiche ? archiveTag(fiche.id) : Promise.resolve(false), groupe('archiver', m.messageId)]);
-  if (!okFiche && !r) throw new Error(INCONNU);
+  const fiche = ficheDuMail(m, tag === undefined ? await ficheDeTri(m) : tag);
+  const [okFiche, r] = await Promise.all([fiche ? archiveTag(fiche.id) : Promise.resolve(false), groupe('archiver', m)]);
+  if (!okFiche && !r.ok) throw new Error(r.motif || INCONNU);
   invalidateJournee();
-  const actionId = r?.actionIds?.[0];
-  return { message: r ? `Archivé dans ${r.dossier?.chemin || 'Archives'}` : 'Archivé dans ATLAS (mail laissé en place)', ...(actionId ? { actionId } : {}) };
+  const actionId = r.ok?.actionIds?.[0];
+  if (!r.ok) return { message: `Noté archivé dans ATLAS, mais le mail n'a pas bougé : ${r.motif || 'réessaie'}`, partiel: true };
+  return { message: `Archivé dans ${r.ok.dossier?.chemin || 'Archives'}`, ...(actionId ? { actionId } : {}) };
 }

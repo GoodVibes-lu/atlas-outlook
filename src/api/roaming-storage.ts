@@ -23,22 +23,8 @@
 
 import { purgeLegacySecrets } from './worker';
 
+/** Ancienne clé du jeton collé à la main : seulement pour effacer ce qui reste sur les postes. */
 const GRAPH_TOKEN_KEY = 'atlas_addin_graph_token';
-
-/**
- * Jeton Graph collé à la main (Mac) : durée de vie ~1 h, donc gardé en sessionStorage seulement.
- * Plus de localStorage ni de roamingSettings (origine partagée goodvibes-lu.github.io, audit M26).
- * Il ne sert qu'aux appels directs à la boîte (graph.ts), jamais au worker (audit M8).
- */
-export function readGraphToken(): string {
-  try { return sessionStorage.getItem(GRAPH_TOKEN_KEY) || ''; } catch { return ''; }
-}
-export function saveGraphToken(value: string): void {
-  try {
-    if (value) sessionStorage.setItem(GRAPH_TOKEN_KEY, value);
-    else sessionStorage.removeItem(GRAPH_TOKEN_KEY);
-  } catch { /* stockage indisponible */ }
-}
 
 const PERSISTED_KEYS = [
   'atlas_addin_user_name',
@@ -101,7 +87,7 @@ export async function initRoamingStorage(): Promise<void> {
 
 /** Efface les copies persistantes du jeton Graph laissées par les versions précédentes. */
 async function purgeStoredGraphToken(): Promise<void> {
-  try { localStorage.removeItem(GRAPH_TOKEN_KEY); } catch { /* rien */ }
+  try { localStorage.removeItem(GRAPH_TOKEN_KEY); sessionStorage.removeItem(GRAPH_TOKEN_KEY); } catch { /* rien */ }
   try {
     const rs = Office.context?.roamingSettings;
     if (!rs || rs.get(GRAPH_TOKEN_KEY) == null) return;

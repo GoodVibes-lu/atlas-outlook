@@ -14,16 +14,16 @@
  * cliquables → liste des mails de la boîte partagée (assigné / pris par).
  */
 
-import { fetchJournee, journeeMemorisee, type AgentJournee, type AgentListePile } from '../api/agent';
+import { fetchJournee, invalidateJournee, journeeMemorisee, type AgentJournee, type AgentListePile } from '../api/agent';
 import { renderMailList, type MailListOptions } from './agent-lists';
 import { isMobile } from '../api/platform';
 
-/** Séance de tri (07/10/2026) : ouverte dans la grande fenêtre du tableau de bord (dialogue Office, Mac compris). */
+/** Séance de tri : ouverte dans ce volet, sauf sur mobile (lecture seule). */
 function seancePossible(): boolean {
-  try { return !isMobile() && typeof Office !== 'undefined' && typeof Office.context?.ui?.displayDialogAsync === 'function'; } catch { return false; }
+  return !isMobile();
 }
 
-interface Compteur { texte: string; n: number; libelle: string; pile?: AgentListePile; alerte?: boolean }
+interface Compteur { texte: string; n: number; libelle: string; pile?: AgentListePile; alerte?: boolean; tableau?: boolean }
 
 function c(n: number, libelle: string, extra: Partial<Compteur> = {}): Compteur {
   return { n, libelle, texte: `${n} ${libelle}`, ...extra };
@@ -33,9 +33,10 @@ function compteurs(j: AgentJournee): Compteur[] {
   const out: Compteur[] = [
     c(j.aTraiter, 'à traiter', { pile: 'a_traiter', alerte: j.aTraiter > 0 }),
     c(j.enAttente, 'en attente', { pile: 'en_attente' }),
-    c(j.relancesDues, j.relancesDues > 1 ? 'relances dues' : 'relance due'),
-    c(j.clientsPlus48h, j.clientsPlus48h > 1 ? 'clients > 48 h' : 'client > 48 h', { alerte: j.clientsPlus48h > 0 }),
   ];
+  // Sans liste propre : affichés seulement s'il y en a, et ils mènent au tableau de bord (sauf mobile, où il n'existe pas).
+  if (j.relancesDues > 0) out.push(c(j.relancesDues, j.relancesDues > 1 ? 'relances dues' : 'relance due', { tableau: !isMobile() }));
+  if (j.clientsPlus48h > 0) out.push(c(j.clientsPlus48h, j.clientsPlus48h > 1 ? 'clients sans réponse depuis 48 h' : 'client sans réponse depuis 48 h', { alerte: true, tableau: !isMobile() }));
   if (j.aFiltrer > 0) out.push(c(j.aFiltrer, 'à filtrer', { pile: 'a_filtrer' }));
   // Phase 3 : mails « répondre plus tard » encore masqués (affiché seulement s'il y en a).
   if (j.plusTard > 0) out.push(c(j.plusTard, 'plus tard', { pile: 'plus_tard' }));
@@ -57,7 +58,7 @@ export function formatJournee(j: AgentJournee): string {
 }
 
 /**
- * Affiche / rafraîchit le bandeau dans `host`. Silencieux si la route n'est pas disponible.
+ * Affiche / rafraîchit le bandeau dans `host`. Route indisponible : dit, avec « Réessayer ».
  * `onInfo` : message court (toast) après une décision ou un mail impossible à ouvrir.
  */
 export async function refreshJourneeBanner(host: HTMLElement | null, opts: Pick<MailListOptions, 'onInfo'> = {}): Promise<void> {
@@ -67,8 +68,11 @@ export async function refreshJourneeBanner(host: HTMLElement | null, opts: Pick<
   if (pre) dessiner(host, pre, opts);
   const j = await fetchJournee();
   if (!j) {
-    // Bandeau facultatif : absent si la route ne répond pas (jamais d'erreur ici).
-    if (!host.querySelector('.journee-banner')) { host.innerHTML = ''; host.hidden = true; }
+    if (!host.querySelector('.journee-banner')) {
+      host.hidden = false;
+      host.innerHTML = '<section class="journee-banner" aria-label="Ma journée"><span class="journee-title">Ma journée</span><span class="agent-muted">Compteurs indisponibles</span> <button type="button" class="agent-link" id="journee-reessayer">Réessayer</button></section>';
+      host.querySelector('#journee-reessayer')?.addEventListener('click', () => { invalidateJournee(); host.innerHTML = ''; void refreshJourneeBanner(host, opts); });
+    }
     return;
   }
   // Liste d'une pile ouverte : compteurs mis à jour sans la refermer ; sinon bandeau redessiné.
@@ -86,6 +90,7 @@ function dessiner(host: HTMLElement, j: AgentJournee, opts: Pick<MailListOptions
       ${seancePossible() ? '<button type="button" class="journee-seance" id="journee-seance" title="Séance de tri : une carte par mail, l\'action est déjà préparée">Séance de tri</button>' : ''}
       <div class="journee-counts">${cs.map(x => x.pile
         ? `<button type="button" class="journee-count${x.alerte ? ' is-alert' : ''}" data-pile="${x.pile}" aria-expanded="false" aria-controls="journee-list" title="Voir la liste : ${x.libelle}">${chipInner(x)}</button>`
+        : x.tableau ? `<button type="button" class="journee-count${x.alerte ? ' is-alert' : ''}" data-tableau title="Voir dans le tableau de bord">${chipInner(x)}</button>`
         : `<span class="journee-count is-static${x.alerte ? ' is-alert' : ''}">${chipInner(x)}</span>`).join('')}</div>
     </section>
     <div class="journee-list" id="journee-list" hidden></div>
@@ -95,6 +100,7 @@ function dessiner(host: HTMLElement, j: AgentJournee, opts: Pick<MailListOptions
     // Tableau de bord dans ce volet, séance ouverte (src/taskpane.ts › ouvrirTableau).
     window.dispatchEvent(new CustomEvent('atlas:tableau', { detail: { seance: true } }));
   });
+  host.querySelectorAll('button[data-tableau]').forEach(b => b.addEventListener('click', () => window.dispatchEvent(new CustomEvent('atlas:tableau'))));
   let ouverte: AgentListePile | null = null;
   host.querySelectorAll<HTMLButtonElement>('button[data-pile]').forEach(btn => {
     btn.addEventListener('click', () => {

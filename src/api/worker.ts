@@ -704,6 +704,25 @@ export interface WorkerRequestOptions {
 const RETRY_DELAYS = [3000, 8000];
 
 /**
+ * Appels POST qui ne changent rien : tout le reste, s'il réussit, modifie un mail, un projet ou un
+ * compteur (événement `atlas:mail-modifie`). Une route nouvelle compte donc comme une écriture : au
+ * pire, une relecture de plus, jamais une vue périmée.
+ */
+const POST_SANS_ECRITURE = /^(atlas\/(ai\/|correspondant$|projets\/list$|projets\/extra$|tiers\/list$|tiers\/resolve$|contacts\/list$|contacts\/argo-profile$|contacts\/registre$|employes\/list$|templates\/list$|emails\/linked-|emails\/count$|folder-mapping\/get$|tags\/by-|reunion\/resoudre$|reunion\/reunion$)|agent\/(question|traduire|modeles\/remplir|lien-court|seance\/suggestions|parite\/rdv|parite\/tiers\/preparer|offre-fournisseur\/remerciement|piece-jointe-lourde)$|email\/(suggestions|quick-reply|auto-draft)$)/;
+
+export function estEcritureMail(method: string, path: string): boolean {
+  return method !== 'GET' && !POST_SANS_ECRITURE.test(path.replace(/^\//, '').split('?')[0]);
+}
+
+let minuterieMailModifie: ReturnType<typeof setTimeout> | undefined;
+/** Un seul événement pour plusieurs écritures d'un même geste ; après que l'écran du geste s'est dessiné. */
+function annoncerMailModifie(): void {
+  if (typeof window === 'undefined') return;
+  clearTimeout(minuterieMailModifie);
+  minuterieMailModifie = setTimeout(() => window.dispatchEvent(new CustomEvent('atlas:mail-modifie')), 120);
+}
+
+/**
  * Appelle `/api/plugin/<path>` du worker (GET, POST ou DELETE JSON) avec le jeton Microsoft.
  * Lève une AtlasError (message lisible) si la réponse n'est pas OK. Nouvelle tentative sur 401
  * (jeton renouvelé) et, pour les lectures, sur une coupure réseau.
@@ -761,6 +780,7 @@ export async function workerRequest<T = Record<string, unknown>>(
           status, route: label, data, detail: `HTTP ${res.status}${serverText ? ` · ${String(serverText).slice(0, 160)}` : ''}`,
         });
       }
+      if (estEcritureMail(method, path)) annoncerMailModifie();
       return data as T;
     } catch (e) {
       lastErr = e;

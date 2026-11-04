@@ -20,7 +20,7 @@
  *
  * Phase 3 / 4 (04/10/2026, tout à la demande, rien n'est notifié) : « Que faire de ce mail ? »
  * (3 cartes au plus, choix du projet si requis, « Fait » + Annuler, actions déjà faites en grisé),
- * « Répondre plus tard » (mail reçu) ou « Relancer si pas de réponse » (mail envoyé), réunions
+ * « Plus tard » (mail reçu) ou « Relancer si pas de réponse » (mail envoyé), réunions
  * liées (liens ATLAS), brouillon prêt (intention + alertes du contrôle avant envoi), « Résumer le
  * fil », « Poser une question à ma boîte » : voir agent-outils.ts.
  *
@@ -44,25 +44,30 @@ import { fetchAgentState, fetchEmailSuggestions, decideExpediteur, fetchDetectio
 import type { InboxMessageState, InboxEngagement } from '../api/inbox-agent.types';
 import { renderJournal } from './agent-lists';
 import { refreshJourneeBanner } from './journee-banner';
-import { showToast } from '../taskpane';
+import { infoVolet, showToast } from '../taskpane';
 import { getAllContacts, getAllTiers, getProjetsByClient, fetchContactArgoProfile } from '../api/airtable';
 import { lireEtatAgent } from '../api/agent';
-import { fetchVueMail, fetchCorrespondant, vueMemorisee, memoriserVue, type VueMail, type FicheCorrespondant } from '../api/vue-mail';
+import { lireVueMail, fetchCorrespondant, vueMemorisee, memoriserVue, statutDuProjet, type VueMail, type FicheCorrespondant, type StatutProjetDuMail } from '../api/vue-mail';
 import { AtlasError } from '../api/net';
-import { isMobile, openExternal, supportsMailbox } from '../api/platform';
+import { isMac, isMobile, openExternal, supportsMailbox } from '../api/platform';
 import { lienEcranAtlas } from '../api/worker';
+import type { ActionProposee, ActionFaite } from '../api/inbox-actions.types';
 import {
   renderActionsMetier, renderRappels, renderResumeFil, renderQuestion, lienReunion,
   renderTraduction, renderModeles, renderFicheContact, renderDetections, renderPiecesLourdes,
 } from './agent-outils';
 import { renderEquipe } from './agent-equipe';
-import { convertToRestId, getGraphToken } from '../api/graph';
-import { renderOffreRecue, renderClasserOutlook } from './agent-dossiers';
+import { boutonDeSuggestion, boutonSansCarte, CARTES_DE_L_ACTION, type BoutonAction, type Geste } from './action-mail';
+import { archiverMail, ficheDeTri } from '../api/actions-mail';
+import { annulerAction } from '../api/agent';
+import { convertToRestId } from '../api/graph';
+import { rangerDansDossierDuProjet, renderOffreRecue, renderClasserOutlook } from './agent-dossiers';
 import { renderCartePret } from './carte-pret';
 import { renderReponsePrete } from './reponse-prete';
 import { renderBoiteZero, soirDeSemaine } from './boite-zero';
 import { fetchTraites, type TraiteARanger } from '../api/tableau';
-import { renderPlusActions } from './agent-parite';
+import { renderPlusActions, type ClePlus } from './agent-parite';
+import { LIBELLES_URGENCE, niveauAgent } from '../api/urgence';
 import { renderSecurite } from './agent-securite';
 import { escapeHtml } from '../utils/html';
 import { humanError } from '../api/net';
@@ -98,8 +103,6 @@ const PILE_CLASSES: Record<AgentPile, string> = {
   a_filtrer: 'pile-a-filtrer',
   plus_tard: 'pile-pour-info',
 };
-
-const URGENCE_LABELS = ['', 'Urgence faible', 'Urgence moyenne', 'Urgence haute'];
 
 /** Domaines de messagerie grand public : jamais rattachés à un client par le domaine (source unique d'ATLAS, copie générée ../shared/domaines-publics.ts). */
 const GENERIC_DOMAINS: Set<string> = MESSAGERIES_PUBLIQUES;
@@ -176,12 +179,26 @@ export class AgentPanel {
   /** Lot 5 : réponse prête affichée (le bloc « Brouillon » de l'état est alors masqué) ; texte en cours d'édition = jamais redessiné. */
   private reponseAffichee = false;
   private reponseEnCours = false;
+  /** Section du dernier clic, et celle qu'un rafraîchissement laisse telle quelle (son résultat vient d'y être dessiné). */
+  private sectionDuGeste: HTMLElement | null = null;
+  private sectionGardee: HTMLElement | null = null;
+  /** Boîte du mail : celle que le worker a retrouvée (good@), sinon celle de la personne. */
+  private boiteMail = '';
+  /** Cartes réellement affichées ; null tant qu'elles ne sont pas lues. */
+  private cartes: ActionProposee[] | null = null;
+  private faites: ActionFaite[] = [];
+  private cartesEnErreur = false;
+  /** Action du parcours préparé à l'arrivée : proposée comme une carte, jamais à deux endroits. */
+  private carteParcours: ActionProposee | null = null;
+  private vue: VueMail | null = null;
+  private signatureParite = '';
 
   constructor(root: HTMLElement, navigate: (tabId: string) => void) {
     this.root = root;
     this.navigate = navigate;
     this.item = readCurrentItem();
     this.renderShell();
+    this.root.addEventListener('click', ev => { this.sectionDuGeste = (ev.target as HTMLElement)?.closest?.('section.agent-section') || null; }, true);
     // Lot 1 « vitesse » (09/10/2026) : dernière vue de ce mail affichée tout de suite (avant même la
     // connexion), puis UNE vue fraîche du worker (état, sécurité, projet, correspondant, traité) ;
     // les autres cartes partent en parallèle.
@@ -206,30 +223,23 @@ export class AgentPanel {
       this.root.innerHTML = '<p class="empty-state">Aucun mail sélectionné.</p>';
       return;
     }
+    // Ordre (04/11/2026) : le mail, sa décision et son résultat d'abord ; le reste, utile mais rare, sous un seul repli.
     this.root.innerHTML = `
       <div class="agent-panel ${this.mobile ? 'is-mobile' : ''}">
         <section id="agent-securite" class="agent-securite" hidden></section>
-
-        <section id="agent-pret" class="agent-section" hidden></section>
-        <section id="agent-reponse-prete" class="agent-section" hidden></section>
 
         <div id="agent-state" class="agent-state">
           <div class="state-loading" aria-busy="true" aria-label="Chargement du mail"><div class="skeleton-line skeleton-lg" style="width:58%"></div><div class="skeleton-line" style="width:92%"></div><div class="skeleton-line" style="width:76%"></div></div>
         </div>
 
-        <section id="agent-detections" class="agent-section" hidden></section>
-
-        <section id="agent-equipe" class="agent-section agent-equipe" hidden></section>
-
         <section id="agent-actions-metier" class="agent-section" hidden></section>
+        <div id="agent-principal" class="agent-actions" hidden></div>
 
-        <section id="agent-rappels" class="agent-section" hidden></section>
-
-        <section id="agent-offre" class="agent-section" hidden></section>
-
+        <section id="agent-pret" class="agent-section" hidden></section>
+        <section id="agent-reponse-prete" class="agent-section" hidden></section>
+        <section id="agent-detections" class="agent-section" hidden></section>
+        <section id="agent-equipe" class="agent-section agent-equipe" hidden></section>
         <section id="agent-classer" class="agent-section" hidden></section>
-
-        <section id="agent-parite" class="agent-section" hidden></section>
 
         <section class="agent-section">
           <div class="agent-section-title">Correspondant</div>
@@ -240,37 +250,38 @@ export class AgentPanel {
         </section>
 
         <section id="agent-pj-lourdes" class="agent-section" hidden></section>
-
         <section id="agent-reunions" class="agent-section" hidden></section>
-
         <section id="agent-brouillon" class="agent-section" hidden></section>
-
-        <section id="agent-resume-fil-wrap" class="agent-section" hidden></section>
-
-        <section id="agent-traduction" class="agent-section" hidden></section>
-
-        <section id="agent-modeles" class="agent-section" hidden></section>
-
-        <section id="agent-question" class="agent-section"></section>
-
         <section id="agent-boite-zero" class="agent-section" hidden></section>
 
-        <section class="agent-section">
-          <button type="button" class="agent-link" id="agent-journal-toggle" aria-expanded="false">${icon('activity', 14)}Ce que l'agent a fait</button>
-          <div id="agent-journal" hidden></div>
-        </section>
-
-        <div id="agent-why-wrap" class="agent-why-wrap" hidden>
-          <button type="button" class="agent-link" id="agent-why-toggle" aria-expanded="false">${icon('question', 14)}Pourquoi cette proposition ?</button>
-          <div id="agent-why" class="agent-why" hidden></div>
-        </div>
-
-        <div class="agent-footer">
-          <button type="button" class="btn btn-secondary btn-block agent-btn" data-nav="ia"
-            title="Thème, urgence, dossier conseillé et correction du classement">${icon('tag', 14)}Classement détaillé</button>
-        </div>
+        <details id="agent-autres" class="disclosure agent-autres">
+          <summary>${icon('chevron-right', 14)}Autres actions</summary>
+          <div class="disclosure-body">
+            <div id="agent-more" class="agent-more"></div>
+            <section id="agent-parite" class="agent-section" hidden></section>
+            <section id="agent-offre" class="agent-section" hidden></section>
+            <section id="agent-rappels" class="agent-section" hidden></section>
+            <section id="agent-resume-fil-wrap" class="agent-section" hidden></section>
+            <section id="agent-traduction" class="agent-section" hidden></section>
+            <section id="agent-modeles" class="agent-section" hidden></section>
+            <section id="agent-question" class="agent-section"></section>
+            <section class="agent-section">
+              <button type="button" class="agent-link" id="agent-journal-toggle" aria-expanded="false">${icon('activity', 14)}Ce que l'agent a fait</button>
+              <div id="agent-journal" hidden></div>
+            </section>
+            <div id="agent-why-wrap" class="agent-why-wrap" hidden>
+              <button type="button" class="agent-link" id="agent-why-toggle" aria-expanded="false">${icon('question', 14)}Pourquoi cette proposition ?</button>
+              <div id="agent-why" class="agent-why" hidden></div>
+            </div>
+            <div class="agent-footer">
+              <button type="button" class="btn btn-secondary btn-block agent-btn" data-nav="ia"
+                title="Thème, urgence et correction du tri">${icon('tag', 14)}Voir le tri</button>
+            </div>
+          </div>
+        </details>
       </div>
     `;
+    this.$('agent-autres')?.addEventListener('toggle', () => { if ((this.$('agent-autres') as HTMLDetailsElement)?.open) void this.chargerSuggestions(); });
     this.root.querySelectorAll<HTMLButtonElement>('button[data-nav]').forEach(btn => {
       btn.addEventListener('click', () => this.navigate(btn.dataset.nav!));
     });
@@ -293,7 +304,7 @@ export class AgentPanel {
     if (memo) this.appliquerVue(memo, true);
     let v: VueMail;
     try {
-      v = await fetchVueMail({ messageId: it.messageId, conversationId: it.conversationId, from: it.fromEmail, nom: it.fromName });
+      v = await lireVueMail({ messageId: it.messageId, conversationId: it.conversationId, from: it.fromEmail, nom: it.fromName, sujet: it.subject });
     } catch (e) {
       if (this.destroyed) return;
       // Worker pas encore à jour (route absente) ou vue indisponible : appels séparés, comme avant.
@@ -307,6 +318,192 @@ export class AgentPanel {
     if (this.destroyed || this.item !== it) return;
     memoriserVue(it.messageId, v);
     this.appliquerVue(v, false);
+  }
+
+  /**
+   * Après une écriture réussie (`atlas:mail-modifie`) : tout est relu et redessiné, sauf la section où la
+   * personne vient d'agir tant qu'elle y a un « Annuler » ouvert : son résultat vient d'y être dessiné.
+   */
+  rafraichir(): void {
+    if (this.destroyed || !this.item) return;
+    const garder = this.sectionDuGeste?.isConnected && this.sectionDuGeste.querySelector('button[data-annuler]:not(:disabled), button[data-annuler-rangement]:not(:disabled), button[data-annuler-faite]:not(:disabled), [data-res]:not([hidden]) [data-go], input:focus, textarea:focus')
+      ? this.sectionDuGeste : null;
+    this.sectionGardee = garder;
+    this.signatureEtat = '';
+    void this.chargerVue().finally(() => { this.sectionGardee = null; });
+    const actions = this.$('agent-actions-metier');
+    if (actions && actions !== garder) this.dessinerCartes();
+    this.suggestions = null;
+    const details = this.$('agent-autres') as HTMLDetailsElement | null;
+    if (details?.open) void this.chargerSuggestions();
+  }
+
+  /** Boîte du mail ouvert (good@ pour un mail de la boîte partagée). */
+  private boite(): string {
+    return this.boiteMail || this.item?.mailbox || '';
+  }
+
+  /** Cartes « Que faire de ce mail ? » : la carte de l'action du mail d'abord, c'est le bouton principal. */
+  private dessinerCartes(): void {
+    const host = this.$('agent-actions-metier');
+    const it = this.item;
+    if (!host || !it) return;
+    void renderActionsMetier(host, {
+      messageId: it.messageId, mailbox: this.boite(), onInfo: infoVolet,
+      ...(this.mobile ? {} : { repondre: (html: string) => this.repondreHtml(html) }),
+      enPlus: this.carteParcours,
+      principale: () => CARTES_DE_L_ACTION[String(this.state?.actionProbable?.type || '')] || [],
+      onCartes: (r) => {
+        this.cartes = r.cartes; this.faites = r.faites; this.cartesEnErreur = r.erreur;
+        this.dessinerPrincipal();
+        this.appliquerOrganisation();
+      },
+    });
+  }
+
+  /**
+   * Bouton principal, seulement quand aucune carte ne porte l'action du mail : il fait ce qu'il dit (parcours du
+   * complément, sinon « Ouvrir dans ATLAS »). Aucune action réelle : pas de bouton. Le libellé de l'IA n'est jamais affiché.
+   */
+  private dessinerPrincipal(): void {
+    const host = this.$('agent-principal');
+    if (!host) return;
+    const s = this.state;
+    host.hidden = true;
+    host.innerHTML = '';
+    if (!s || this.cartes === null || s.mode !== 'actif') {
+      if (s && s.mode !== 'actif') { host.hidden = false; host.innerHTML = '<div class="agent-observation">Agent en observation : les actions seront proposées plus tard.</div>'; }
+      return;
+    }
+    const type = String(s.actionProbable?.type || '');
+    // Facture dont les cartes n'ont pas pu être lues : un clic sans effet est impossible, on le dit.
+    if (this.cartesEnErreur) return;
+    if (this.cartes.length || !type || type === 'aucune') return;
+    // Déjà fait sur ce mail : le résultat suffit.
+    if (this.faites.some(f => !f.annuleLe && (CARTES_DE_L_ACTION[type] || []).includes(String(f.type)))) return;
+    const bouton = boutonSansCarte(type, { mobile: this.mobile, aProjet: !!this.vue?.projet });
+    if (!bouton || !this.gesteRealisable(bouton.geste)) return;
+    host.hidden = false;
+    host.innerHTML = `<button type="button" class="btn btn-primary btn-block agent-btn" id="agent-main-action">${escapeHtml(bouton.libelle)}</button><div id="agent-main-res" hidden></div>`;
+    this.$('agent-main-action')?.addEventListener('click', () => void this.faireGeste(bouton));
+  }
+
+  /** Une section n'est proposée que si le mail s'y prête. */
+  private gesteRealisable(g: Geste): boolean {
+    return g.quoi !== 'section' || g.section === 'classer' || (g.section === 'offre' ? this.offreVisible() : this.sectionVisible(g.section));
+  }
+
+  private async faireGeste(b: BoutonAction): Promise<void> {
+    const g = b.geste;
+    if (g.quoi === 'onglet') { this.navigate(g.onglet); return; }
+    if (g.quoi === 'atlas') {
+      const projet = g.avecProjet ? this.vue?.projet?.id : '';
+      openExternal(lienEcranAtlas(g.avecProjet && !projet ? 'accueil' : g.ecran, projet ? { id: projet } : g.avecMail || g.avecProjet ? { mail: this.item?.messageId || '' } : {}));
+      return;
+    }
+    if (g.quoi === 'archiver') { await this.archiver(); return; }
+    this.ouvrirSection(g.section);
+  }
+
+  /** Ouvre le repli et la section demandée, puis la montre. */
+  private ouvrirSection(section: string): void {
+    const details = this.$('agent-autres') as HTMLDetailsElement | null;
+    if (section === 'classer') {
+      const c = this.$('agent-classer');
+      c?.scrollIntoView({ block: 'start' });
+      c?.querySelector<HTMLInputElement>('[data-recherche]')?.focus();
+      return;
+    }
+    if (details) details.open = true;
+    const cible = section === 'offre' ? this.$('agent-offre')?.querySelector<HTMLButtonElement>('[data-ouvrir]') : this.$('agent-parite')?.querySelector<HTMLButtonElement>(`[data-ouvrir="${section}"]`);
+    if (!cible) { showToast('Cette action n\'est pas disponible pour ce mail.', 'info'); return; }
+    if (cible.getAttribute('aria-expanded') !== 'true' && !(section === 'offre' && this.$('agent-offre')?.querySelector('[data-zone]:not([hidden])'))) cible.click();
+    cible.scrollIntoView({ block: 'start' });
+  }
+
+  /** « Archiver » : le mail part vraiment, le résultat et « Annuler » s'affichent sur place. */
+  private async archiver(): Promise<void> {
+    const it = this.item;
+    const zone = this.$('agent-more');
+    if (!it || !zone) return;
+    const res = zone.querySelector<HTMLElement>('#agent-more-res');
+    if (res) { res.hidden = false; res.innerHTML = '<div class="agent-loading"><div class="spinner"></div><span>Archivage…</span></div>'; }
+    try {
+      const m = { messageId: it.messageId, restId: this.emailPayload().emailId, conversationId: it.conversationId, ...(this.boite() !== it.mailbox ? { mailbox: this.boite() } : {}) };
+      const r = await archiverMail(m, await ficheDeTri(m));
+      if (res) {
+        res.innerHTML = `<div class="${r.partiel ? 'agent-avertissements' : 'agent-fait'}" role="status"><span>${escapeHtml(r.message)}</span>${r.actionId ? ' <button type="button" class="agent-link" data-annuler-rangement>Annuler</button>' : ''}</div>`;
+        const b = res.querySelector<HTMLButtonElement>('[data-annuler-rangement]');
+        b?.addEventListener('click', async () => {
+          b.disabled = true;
+          try { await annulerAction(r.actionId!); b.replaceWith(Object.assign(document.createElement('span'), { className: 'agent-muted', textContent: 'Annulé : mail remis à sa place' })); }
+          catch (e) { b.disabled = false; showToast(`Annulation impossible : ${humanError(e)}`, 'error'); }
+        });
+      }
+    } catch (e) {
+      if (res) res.innerHTML = `<p class="agent-error" role="alert">Archivage impossible : ${escapeHtml(humanError(e))}</p>`;
+    }
+  }
+
+  private estFacture(): boolean {
+    const s = this.state;
+    return /factur/i.test(String(s?.categorie || '')) || s?.actionProbable?.type === 'facture_import' || (this.cartes || []).some(c => /^facture/.test(String(c.type))) || this.faites.some(f => /^facture/.test(String(f.type)));
+  }
+
+  private aDesPieces(): boolean {
+    return this.piecesJointes().some(p => !p.isInline);
+  }
+
+  /** Offre fournisseur : seulement si le mail s'y prête, et jamais en double de la carte « Offre ». */
+  private offreVisible(): boolean {
+    if ((this.cartes || []).some(c => c.type === 'devis-fournisseur')) return false;
+    if (this.faites.some(f => f.type === 'devis-fournisseur' && !f.annuleLe)) return false;
+    const s = this.state;
+    if (s?.actionProbable?.type === 'devis_fournisseur' || /devis_fournisseur|confirmation_fournisseur/.test(String(s?.categorie || ''))) return true;
+    if (this.estFacture() || /newsletter|notification|bruit/.test(`${s?.categorie || ''} ${s?.pile || ''}`)) return false;
+    return this.aDesPieces();
+  }
+
+  /** Sections d'« Autres actions » utiles à CE mail : le reste n'est pas affiché. */
+  private sectionVisible(cle: ClePlus): boolean {
+    const s = this.state;
+    const sansInteret = /newsletter|notification|bruit/.test(`${s?.categorie || ''} ${s?.pile || ''}`);
+    const corr = this.vue?.correspondant;
+    switch (cle) {
+      // « Changer de projet » de la carte Classer fait déjà ce travail ici.
+      case 'reclasser': return false;
+      case 'pieces': return this.aDesPieces();
+      case 'rdv': return !this.estFacture() && !sansInteret && !(this.item?.fromEmail && this.item.fromEmail.toLowerCase() === this.boite().toLowerCase());
+      case 'tiers': return !corr?.connu && !corr?.interne && !sansInteret;
+      case 'prospection': return !this.estFacture() && !sansInteret && !corr?.interne && !/fournisseur/i.test(`${s?.categorie || ''} ${corr?.categorie || ''}`) && !this.faites.some(f => /fournisseur/.test(String(f.type))) && !(this.cartes || []).some(c => /fournisseur/.test(String(c.type)));
+      default: return true;
+    }
+  }
+
+  /** Après lecture de l'état et des cartes : ce qui ne se prête pas à ce mail disparaît. */
+  private appliquerOrganisation(): void {
+    const it = this.item;
+    if (!it) return;
+    const offre = this.$('agent-offre');
+    if (offre && !this.mobile) {
+      const visible = this.offreVisible();
+      if (visible && !offre.querySelector('[data-ouvrir]')) renderOffreRecue(offre, { messageId: it.messageId, mailbox: this.boite(), onInfo: infoVolet, repondre: (html: string) => this.repondreHtml(html) });
+      // Le résultat d'un dépôt qui vient d'être fait reste affiché.
+      if (!visible && !offre.querySelector('.is-fait')) { offre.hidden = true; offre.innerHTML = ''; }
+    }
+    const parite = this.$('agent-parite');
+    // Redessinée seulement si la liste change : une section ouverte n'est jamais refermée sous les yeux.
+    const signature = `${this.boite()}|${(['reclasser', 'pieces', 'rdv', 'tiers', 'prospection'] as ClePlus[]).filter(c => this.sectionVisible(c)).join(',')}`;
+    if (parite && signature !== this.signatureParite) {
+      this.signatureParite = signature;
+      const [prenomExp, ...nomExp] = String(it.fromName || '').trim().split(/\s+/);
+      renderPlusActions(parite, {
+        messageId: it.messageId, mailbox: this.boite(), onInfo: infoVolet,
+        ...(this.mobile ? {} : { repondre: (html: string) => this.repondreHtml(html) }),
+        visibles: (cle) => this.sectionVisible(cle),
+        prefillTiers: { email: '', contactPrenom: prenomExp || '', contactNom: nomExp.join(' '), contactEmail: it.fromEmail || '' },
+      });
+    }
   }
 
   /** Dessine une vue (mémorisée : état, sécurité et correspondant seulement ; fraîche : tout). */
@@ -329,11 +526,26 @@ export class AgentPanel {
       if (manque.has('correspondant')) void this.correspondantSeul();
       else this.afficherCorrespondant(null);
     }
+    // Vue mémorisée : jamais de projet, de carte ni de réponse d'avant (seule une vue fraîche les dessine).
+    if (memorisee) return;
+    this.vue = v;
+    // Parcours préparé à l'arrivée : son action est une carte comme les autres (mêmes choix, même Annuler).
+    const pa = v.pret?.parcours?.fait ? null : v.pret?.parcours?.action || null;
+    const dejaLa = !!pa && (this.cartes || []).some(c => c.type === pa.type);
+    const nouvelle: ActionProposee | null = pa ? { type: pa.type, libelle: pa.libelle, confiance: pa.confiance, donnees: {}, apercu: pa.apercu || v.pret?.parcours?.note || '', ...(pa.avertissements?.length ? { avertissements: pa.avertissements } : {}) } as ActionProposee : null;
+    const change = (nouvelle?.type || '') !== (this.carteParcours?.type || '');
+    this.carteParcours = nouvelle;
+    if (change && !dejaLa && this.cartes !== null && this.$('agent-actions-metier') !== this.sectionGardee) this.dessinerCartes();
     // Lot 2 (10/10/2026) : carte « Prêt » (projet reconnu à l'arrivée, Lier et classer), sans appel de plus.
     const pret = this.$('agent-pret');
-    if (pret && !this.mobile) {
+    // Facture à importer : la carte porte déjà le projet et ses choix, pas de second bloc qui le redit.
+    const carteFacture = ((v.etat?.data?.actionsProposees || []) as Array<{ type?: string }>).some(a => a?.type === 'facture-projet');
+    if (pret && carteFacture && (!v.projet || statutDuProjet(v.projet) !== 'lie') && pret !== this.sectionGardee) { pret.hidden = true; pret.innerHTML = ''; }
+    else if (pret && !this.mobile && pret !== this.sectionGardee) {
       renderCartePret(pret, v.pret || null, {
-        messageId: it.messageId, mailbox: it.mailbox, conversationId: it.conversationId, onInfo: showToast,
+        messageId: it.messageId, mailbox: this.boite(), conversationId: it.conversationId, onInfo: infoVolet,
+        // Une carte porte la décision du mail : « Lier et classer » n'y est jamais le bouton principal.
+        lierSecondaire: ((v.etat?.data?.actionsProposees || []) as unknown[]).length > 0,
         onChange: p => this.chargerClasser(p ? { projetId: p.id, projetLibelle: p.libelle } : { sansProjet: true }),
       });
     }
@@ -341,8 +553,9 @@ export class AgentPanel {
     const rep = this.$('agent-reponse-prete');
     if (rep && !this.reponseEnCours) {
       this.reponseAffichee = renderReponsePrete(rep, v.reponse || null, v.reponsesCourtes || [], {
-        messageId: it.messageId, mailbox: it.mailbox, mobile: this.mobile, onInfo: showToast,
+        messageId: it.messageId, mailbox: this.boite(), mobile: this.mobile, onInfo: infoVolet,
         contactEmail: contactDuMailLu(),
+        ...(v.projet && statutDuProjet(v.projet) !== 'propose' && !this.mobile ? { classerApresEnvoi: (zone: HTMLElement) => void rangerDansDossierDuProjet(zone, { messageId: it.messageId, mailbox: this.boite(), onInfo: infoVolet }, v.projet!.id, 'Réponse envoyée, mais mail non classé') } : {}),
         autres: (() => { try { return autresParticipants(Office.context.mailbox?.item, monAdresse()).length; } catch { return 0; } })(),
         ...(this.mobile ? {} : { ouvrirDansOutlook: (texte: string, tous?: boolean) => this.repondreAvec(texte, tous) }),
       });
@@ -350,11 +563,18 @@ export class AgentPanel {
       if (this.reponseAffichee) { const b = this.$('agent-brouillon'); if (b) { b.hidden = true; b.innerHTML = ''; } }
     }
     const fil = this.$('agent-resume-fil-wrap');
-    if (fil && v.resumeFil?.lignes.length && it.conversationId) renderResumeFil(fil, { conversationId: it.conversationId, mailbox: it.mailbox, deja: v.resumeFil });
-    if (memorisee) return;
+    if (fil && v.resumeFil?.lignes.length && it.conversationId) {
+      // Long fil déjà résumé : utile tout de suite, hors du repli.
+      this.$('agent-classer')?.insertAdjacentElement('beforebegin', fil);
+      renderResumeFil(fil, { conversationId: it.conversationId, mailbox: this.boite(), deja: v.resumeFil });
+    }
+    if (this.$('agent-classer') === this.sectionGardee) return;
     this.chargerClasser({
       ...(v.dossier && v.projet && !v.pret?.auto?.range ? { dossier: v.dossier } : {}),
-      ...(v.projet ? { projetId: v.projet.id, projetLibelle: v.projet.libelle, projetPropose: v.projet.source === 'agent' } : manque.has('projet') ? {} : { sansProjet: true }),
+      ...(v.projet ? { projetId: v.projet.id, projetLibelle: v.projet.libelle, projetPropose: statutDuProjet(v.projet) === 'propose', projetStatut: statutDuProjet(v.projet) } : manque.has('projet') ? {} : { sansProjet: true }),
+      // La carte « Projet de ce mail » est là : Changer et Délier une seule fois.
+      sansLiensProjet: !!this.$('agent-pret')?.querySelector('[data-changer]'),
+      secondaire: ((v.etat?.data?.actionsProposees || []) as unknown[]).length > 0 || !!this.$('agent-main-action'),
       ...(v.traite && v.traite.statut === 'a_ranger' ? { repondu: v.traite } : {}),
       traiteAFaire: manque.has('traite'),
     });
@@ -386,8 +606,13 @@ export class AgentPanel {
 
     if (r.kind === 'state') {
       this.state = r.state as EtatAvecBrouillon;
-      this.adapterBoitePartagee(this.state);
       this.renderState(host, this.state);
+      this.adapterBoitePartagee(this.state);
+      this.dessinerPrincipal();
+      this.appliquerOrganisation();
+      // État lu après les cartes : la carte de l'action du mail passe en tête.
+      const voulues = CARTES_DE_L_ACTION[String(this.state.actionProbable?.type || '')] || [];
+      if (this.cartes && this.cartes.length > 1 && !voulues.includes(String(this.cartes[0].type)) && this.cartes.some(c => voulues.includes(String(c.type)))) this.dessinerCartes();
       this.renderBrouillon(this.state);
       this.renderReunions(this.state);
       this.renderDetectionsDuMail(this.state);
@@ -443,20 +668,19 @@ export class AgentPanel {
     }
 
     const why = r.kind === 'error'
-      ? `État de l'agent indisponible (${escapeHtml(r.message)}).`
-      : 'L\'agent n\'a pas d\'état pour ce mail (boîte hors périmètre ou agent pas encore actif).';
+      ? `Lecture de ce mail indisponible : ${escapeHtml(r.message)}`
+      : 'L\'agent n\'a pas lu ce mail : cette boîte n\'est pas suivie, ou il n\'est pas encore arrivé.';
     host.innerHTML = `
       <div class="agent-notice agent-notice-muted">
-        <div>${why}<br/><span class="agent-muted">Les onglets Lier, Projet et IA restent disponibles.</span></div>
+        <div>${why}<br/><span class="agent-muted">Les onglets Tri, Lier et Projet restent disponibles.</span></div>
       </div>
     `;
   }
 
   private renderState(host: HTMLElement, s: EtatAvecBrouillon): void {
     const pile = (PILE_LABELS[s.pile as AgentPile] ? s.pile : 'pour_info') as AgentPile;
-    const blanc = s.mode !== 'actif';
     const facts: string[] = [];
-    if (s.urgence > 0) facts.push(`<li class="fact-urgence-${Math.min(3, s.urgence)}">${URGENCE_LABELS[Math.min(3, s.urgence)]}</li>`);
+    if (s.urgence > 0) facts.push(`<li class="fact-urgence-${niveauAgent(s.urgence)}">${LIBELLES_URGENCE[niveauAgent(s.urgence)]}</li>`);
     if (s.besoinReponse) facts.push('<li>Réponse attendue de ta part</li>');
     for (const e of s.engagements || []) {
       const ech = e.echeance ? ` · échéance ${escapeHtml(formatDate(e.echeance))}` : '';
@@ -464,36 +688,19 @@ export class AgentPanel {
     }
     if (s.langue && s.langue !== 'FR') facts.push(`<li>Langue : ${s.langue === 'AUTRE' ? 'autre' : escapeHtml(s.langue)}</li>`);
 
-    const action = s.actionProbable;
     host.innerHTML = `
       <div class="agent-head ${PILE_CLASSES[pile]}">
         <span class="agent-pile">${escapeHtml(PILE_LABELS[pile])}</span>
         ${s.categorie ? `<span class="agent-cat">· ${escapeHtml(humanize(s.categorie))}</span>` : ''}
+        ${s.marqueTraiteLe ? '<span class="agent-cat">· Traité</span>' : ''}
       </div>
       ${pile === 'a_filtrer' ? this.filtreHtml(s) : ''}
       ${this.preferenceHtml(s, pile)}
       ${s.resume ? `<p class="agent-resume">« ${escapeHtml(s.resume)} »</p>` : ''}
       ${facts.length ? `<ul class="agent-facts">${facts.join('')}</ul>` : ''}
-
-      <div class="agent-actions">
-        ${action ? `
-          <button type="button" class="btn btn-primary btn-block agent-btn" id="agent-main-action" ${blanc ? 'disabled' : ''}>
-            ${escapeHtml(action.libelle)}
-          </button>` : ''}
-        <button type="button" class="btn btn-secondary btn-block agent-btn" id="agent-more-toggle" aria-expanded="false" ${blanc ? 'disabled' : ''}>
-          Autre action ▾
-        </button>
-        <div id="agent-more" class="agent-more" hidden></div>
-        ${blanc ? '<div class="agent-observation">Agent en observation : les actions seront proposées après le mode à blanc.</div>' : ''}
-      </div>
     `;
     if (pile === 'a_filtrer') this.bindFiltre(s);
     this.bindPreference(s);
-    if (blanc) return;
-    this.$('agent-main-action')?.addEventListener('click', () => {
-      if (action) this.runAction(action.type, action.cible?.id, action.cible?.table, action.libelle);
-    });
-    this.$('agent-more-toggle')?.addEventListener('click', () => this.toggleMore());
   }
 
   // ── Filtre des nouveaux expéditeurs (pile « À filtrer ») ──
@@ -589,87 +796,35 @@ export class AgentPanel {
     toggle.textContent = `${host.hidden ? '▸' : '▾'} Ce que l'agent a fait`;
     if (!host.hidden && !host.dataset.loaded) {
       host.dataset.loaded = '1';
-      renderJournal(host, { limite: 30, onInfo: showToast });
+      renderJournal(host, { limite: 30, onInfo: infoVolet });
     }
   }
 
-  // ── Actions (mode actif uniquement) ──
+  // ── Suggestions du repli « Autres actions » (sans IA, lues à la première ouverture) ──
 
-  /** Ouvre / ferme le menu « Autre action » ; les suggestions (sans IA) sont chargées au 1er clic. */
-  private async toggleMore(): Promise<void> {
+  private async chargerSuggestions(): Promise<void> {
     const menu = this.$('agent-more');
-    const toggle = this.$('agent-more-toggle');
-    if (!menu || !toggle) return;
-    if (!menu.hidden) {
-      menu.hidden = true;
-      toggle.setAttribute('aria-expanded', 'false');
-      return;
-    }
-    menu.hidden = false;
-    toggle.setAttribute('aria-expanded', 'true');
+    if (!menu) return;
     if (this.suggestions === null) {
       menu.innerHTML = '<div class="agent-loading"><div class="spinner"></div><span>Actions…</span></div>';
-      try {
-        this.suggestions = await fetchEmailSuggestions(this.emailPayload());
-      } catch (e) {
-        console.warn('[AgentPanel] suggestions indisponibles :', e);
-        this.suggestions = [];
-      }
+      let erreur = false;
+      try { this.suggestions = await fetchEmailSuggestions(this.emailPayload()); }
+      catch (e) { console.warn('[AgentPanel] suggestions indisponibles :', e); this.suggestions = []; erreur = true; }
       if (this.destroyed) return;
-    }
-    const local: Array<{ id: string; label: string; icon: string }> = [
-      { id: 'nav:link', label: 'Lier à un projet', icon: 'link' },
-      { id: 'nav:info', label: 'Voir le projet', icon: 'folder' },
-      ...(this.mobile ? [] : [{ id: 'nav:create', label: 'Créer un projet', icon: 'plus' }]),
-      { id: 'atlas', label: 'Ouvrir dans ATLAS', icon: 'external' },
-    ];
-    const sugg = (this.suggestions || []).sort((a, b) => a.priority - b.priority);
-    menu.innerHTML = `
-      ${sugg.map((s, i) => `<button type="button" class="agent-menu-item" data-sugg="${i}" title="${escapeHtml(s.tooltip || '')}">${escapeHtml(s.label)}</button>`).join('')}
-      ${local.map(l => `<button type="button" class="agent-menu-item" data-local="${l.id}">${icon(l.icon, 14)}${escapeHtml(l.label)}</button>`).join('')}
-    `;
+      if (erreur) { menu.innerHTML = '<p class="agent-muted">Suggestions indisponibles pour le moment.</p>'; this.suggestions = null; return; }
+    } else if (menu.querySelector('[data-sugg]')) return;
+    const contexte = { mobile: this.mobile, aProjet: !!this.vue?.projet, cartes: (this.cartes || []).map(c => String(c.type)), pieces: this.aDesPieces() };
+    const vus = new Set<string>();
+    const boutons = (this.suggestions || []).slice().sort((a, b) => a.priority - b.priority)
+      .map(s => boutonDeSuggestion(s, contexte))
+      .filter((b): b is BoutonAction => !!b && this.gesteRealisable(b.geste) && !vus.has(b.libelle) && !!vus.add(b.libelle));
+    menu.innerHTML = `${boutons.map((b, i) => `<button type="button" class="agent-menu-item" data-sugg="${i}">${b.geste.quoi === 'atlas' ? icon('external', 14) : ''}${escapeHtml(b.libelle)}</button>`).join('')}
+      <button type="button" class="agent-menu-item" data-atlas>${icon('external', 14)}Ouvrir ce mail dans ATLAS</button>
+      <div id="agent-more-res" hidden></div>`;
     menu.querySelectorAll<HTMLButtonElement>('button[data-sugg]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const s = sugg[Number(btn.dataset.sugg)];
-        if (s) this.runAction(s.type, typeof s.payload?.projetId === 'string' ? s.payload.projetId : undefined);
-      });
+      btn.addEventListener('click', () => { const b = boutons[Number(btn.dataset.sugg)]; if (b) void this.faireGeste(b); });
     });
-    menu.querySelectorAll<HTMLButtonElement>('button[data-local]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const id = btn.dataset.local!;
-        if (id.startsWith('nav:')) this.navigate(id.slice(4));
-        else this.openInAtlas();
-      });
-    });
-  }
-
-  /**
-   * Exécute une action proposée. Les parcours déjà présents dans le complément (lier, créer, voir
-   * un projet, marquer traité) s'ouvrent dans leur onglet ; les autres ouvrent ATLAS sur le mail
-   * avec l'action demandée (comme « ATLAS Assistant »). Rien n'est exécuté sans clic.
-   */
-  private runAction(type: string, cible?: string, table?: string, libelle?: string): void {
-    const t = (type || '').toLowerCase();
-    // Facture : le bouton fait ce qu'il annonce. « Importer… » lance le vrai import (l'action peut s'annuler), jamais une simple liaison.
-    if (/factur/.test(`${t} ${(libelle || '').toLowerCase()}`)) {
-      const cartes = this.$('agent-actions-metier');
-      if (cartes && !cartes.hidden) {
-        cartes.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        const importer = [...cartes.querySelectorAll<HTMLButtonElement>('button[data-exec]')].find(b => /import/i.test(b.textContent || ''));
-        if (importer && /import/i.test(libelle || '')) importer.click();
-        return;
-      }
-    }
-    if (/(view-projet|voir.?projet)/.test(t) || (cible && /projet/i.test(table || '') && !/(link|lier|cr[ée]er|create)/.test(t))) {
-      if (cible) openExternal(lienEcranAtlas('projets', { id: cible }));
-      else this.navigate('info');
-      return;
-    }
-    if (/(link|lier)/.test(t)) { this.navigate('link'); return; }
-    if (!this.mobile && /(create-projet|creer.?projet|cr[ée]er.?projet)/.test(t)) { this.navigate('create'); return; }
-    if (/(mark-handled|traite)/.test(t)) { this.navigate('ia'); return; }
-    if (/prospection/.test(t)) { openExternal(lienEcranAtlas('prospection')); return; }
-    this.openInAtlas();
+    menu.querySelector('[data-atlas]')?.addEventListener('click', () => this.openInAtlas());
   }
 
   /** Ouvre ce mail dans la boîte d'ATLAS (accueil?mail=<internetMessageId>), qui propose ensuite ses actions. */
@@ -693,20 +848,22 @@ export class AgentPanel {
       fromName: it.fromName,
       receivedAt: it.receivedAt,
       bodyPreview: this.state?.resume || '',
+      hasAttachments: this.aDesPieces(),
     };
   }
 
   /**
-   * Mail d'une boîte partagée (good@, phase 5) : les actions métier visent good@ ; les rappels
-   * personnels (plus tard / relancer) ne s'y appliquent pas : masqués.
+   * Mail d'une boîte partagée (good@, phase 5) : TOUT vise la boîte ouverte (cartes, Offre, Classer, autres
+   * actions, Traduire, Modèles…), jamais la boîte personnelle. Les rappels personnels ne s'y appliquent pas : masqués.
    */
   private adapterBoitePartagee(s: EtatAvecBrouillon): void {
     const it = this.item;
-    if (!it || !s.mailbox || s.mailbox.toLowerCase() === (it.mailbox || '').toLowerCase()) return;
-    const actions = this.$('agent-actions-metier');
-    if (actions) renderActionsMetier(actions, { messageId: it.messageId, mailbox: s.mailbox, onInfo: showToast, delegue: this.delegue });
-    const rappels = this.$('agent-rappels');
-    if (rappels) { rappels.hidden = true; rappels.innerHTML = ''; }
+    if (!it || !s.mailbox || s.mailbox.toLowerCase() === this.boite().toLowerCase()) return;
+    this.boiteMail = s.mailbox;
+    const offre = this.$('agent-offre');
+    if (offre) offre.innerHTML = '';
+    this.renderOutils();
+    if (this.vue) this.appliquerVue(this.vue, false);
   }
 
   // ── Outils à la demande (actions métier, rappels, résumé du fil, question) ──
@@ -717,7 +874,9 @@ export class AgentPanel {
     if (bz && soirDeSemaine()) void renderBoiteZero(bz, { style: 'volet', onInfo: showToast });
     const it = this.item;
     if (!it) return;
-    const onInfo = showToast;
+    const onInfo = infoVolet;
+    const mailbox = this.boite();
+    const partagee = mailbox.toLowerCase() !== (it.mailbox || '').toLowerCase();
     const onChange = () => {
       refreshJourneeBanner(document.getElementById('journee-host'), { onInfo: showToast }).catch(() => { /* bandeau facultatif */ });
     };
@@ -728,42 +887,32 @@ export class AgentPanel {
     const equipe = this.$('agent-equipe');
     // Phase 5 : bloc masqué si le mail n'est pas dans good@ ou si la personne n'en est pas membre.
     if (equipe) renderEquipe(equipe, { messageId: it.messageId, onInfo, onChange });
-    const actions = this.$('agent-actions-metier');
-    if (actions) renderActionsMetier(actions, { messageId: it.messageId, mailbox: it.mailbox, onInfo, delegue: this.delegue });
-    // 07/10/2026 (parité Inbox ATLAS) : « Offre fournisseur reçue » et « Classer dans Outlook » (arbre complet, nouveau dossier).
-    const offre = this.$('agent-offre');
-    if (offre && !this.mobile) renderOffreRecue(offre, { messageId: it.messageId, mailbox: it.mailbox, onInfo, delegue: this.delegue, repondre: (html: string) => this.repondreHtml(html) });
+    this.dessinerCartes();
     // « Classer ce mail » : dessinée avec la vue du mail (projet et mail répondu déjà connus), cf. chargerClasser.
-    // 07/10/2026 (fin de la parité Inbox ATLAS) : reclasser, pièces → projet, RDV, tiers, prospection.
-    const parite = this.$('agent-parite');
-    if (parite) {
-      const [prenomExp, ...nomExp] = String(it.fromName || '').trim().split(/\s+/);
-      renderPlusActions(parite, {
-        messageId: it.messageId, mailbox: it.mailbox, onInfo, delegue: this.delegue,
-        ...(this.mobile ? {} : { repondre: (html: string) => this.repondreHtml(html) }),
-        prefillTiers: { email: '', contactPrenom: prenomExp || '', contactNom: nomExp.join(' '), contactEmail: it.fromEmail || '' },
-      });
-    }
+    // Offre fournisseur et autres actions : dessinées une fois l'état et les cartes connus (appliquerOrganisation).
     const rappels = this.$('agent-rappels');
     // Mail envoyé par la personne (Éléments envoyés, ou lu dans un fil) : relance ; sinon plus tard.
     const envoye = !!it.fromEmail && !!it.mailbox && it.fromEmail.toLowerCase() === it.mailbox.toLowerCase();
-    if (rappels) renderRappels(rappels, { messageId: it.messageId, envoye, onInfo, onChange });
+    if (rappels) {
+      if (partagee) { rappels.hidden = true; rappels.innerHTML = ''; }
+      else renderRappels(rappels, { messageId: it.messageId, envoye, onInfo, onChange });
+    }
     const fil = this.$('agent-resume-fil-wrap');
-    if (fil) renderResumeFil(fil, { conversationId: it.conversationId, mailbox: it.mailbox });
+    if (fil) renderResumeFil(fil, { conversationId: it.conversationId, mailbox });
     const question = this.$('agent-question');
-    if (question) renderQuestion(question, { mailbox: it.mailbox, onInfo });
+    if (question) renderQuestion(question, { mailbox, onInfo });
     // Phase 6 : boîte non précisée → le worker cherche dans les boîtes permises (la sienne, good@).
     const traduction = this.$('agent-traduction');
-    if (traduction) renderTraduction(traduction, { messageId: it.messageId, onInfo });
+    if (traduction) renderTraduction(traduction, { messageId: it.messageId, ...(partagee ? { mailbox } : {}), onInfo });
     const modeles = this.$('agent-modeles');
-    if (modeles) renderModeles(modeles, { messageId: it.messageId, onInfo, ...(this.mobile ? {} : { repondre: (texte: string) => this.repondreAvec(texte) }) });
+    if (modeles) renderModeles(modeles, { messageId: it.messageId, ...(partagee ? { mailbox } : {}), onInfo, ...(this.mobile ? {} : { repondre: (texte: string) => this.repondreAvec(texte) }) });
     const pj = this.$('agent-pj-lourdes');
     // Dépôt sur le cloud (transit 30 jours) : le worker lit les pièces par Graph (identifiant REST du mail).
     if (pj) {
       void renderPiecesLourdes(pj, {
         pieces: this.piecesJointes(), onInfo,
         depot: {
-          source: async () => ({ messageId: this.emailPayload().emailId, ...(it.mailbox ? { mailbox: it.mailbox } : {}) }),
+          source: async () => ({ messageId: this.emailPayload().emailId, ...(mailbox ? { mailbox } : {}) }),
           idRest: (id: string) => convertToRestId(id),
         },
       });
@@ -775,11 +924,11 @@ export class AgentPanel {
    * carte le demande elle-même. Traités à ranger (08/10/2026) : mail déjà répondu → la carte passe en
    * tête, suggestion mise en avant.
    */
-  private chargerClasser(o: { projetId?: string; projetLibelle?: string; projetPropose?: boolean; sansProjet?: boolean; repondu?: TraiteARanger; traiteAFaire?: boolean; dossier?: VueMail['dossier'] } = { traiteAFaire: true }): void {
+  private chargerClasser(o: { projetId?: string; projetLibelle?: string; projetPropose?: boolean; projetStatut?: StatutProjetDuMail; sansProjet?: boolean; sansLiensProjet?: boolean; secondaire?: boolean; repondu?: TraiteARanger; traiteAFaire?: boolean; dossier?: VueMail['dossier'] } = { traiteAFaire: true }): void {
     const it = this.item;
     const classer = this.$('agent-classer');
     if (!it || !classer) return;
-    const base = { messageId: it.messageId, mailbox: it.mailbox, conversationId: it.conversationId, onInfo: showToast, delegue: this.delegue };
+    const base = { messageId: it.messageId, mailbox: this.boite(), conversationId: it.conversationId, onInfo: infoVolet };
     const { traiteAFaire, repondu, ...projet } = o;
     const enTete = () => { const etat = this.$('agent-state'); if (etat?.parentElement) etat.insertAdjacentElement('afterend', classer); };
     if (repondu) {
@@ -796,20 +945,6 @@ export class AgentPanel {
       renderClasserOutlook(classer, { ...base, repondu: t, ...(t.destination.projetId ? { projetId: t.destination.projetId, projetLibelle: t.destination.libelle } : {}) });
     }).catch(() => { /* suggestion facultative */ });
   }
-
-  /**
-   * Repli « jeton de la personne » (comme l'Inbox ATLAS) quand l'agent ne peut pas écrire dans la boîte
-   * (double verrou fermé) : SA boîte seulement (jamais une boîte partagée), mail ouvert dans Outlook.
-   */
-  private delegue = async (): Promise<{ token: string; restId: string } | null> => {
-    try {
-      const it = this.item;
-      if (!it?.itemId) return null;
-      const moi = String(Office.context?.mailbox?.userProfile?.emailAddress || '').toLowerCase();
-      if (it.mailbox && moi && it.mailbox.toLowerCase() !== moi) return null;
-      return { token: await getGraphToken(), restId: convertToRestId(it.itemId) };
-    } catch { return null; }
-  };
 
   /** Réponse préremplie (HTML déjà prêt, ex. remerciement ARGO) : rien n'est envoyé. */
   private repondreHtml(html: string): void {
@@ -886,15 +1021,16 @@ export class AgentPanel {
     const b = s.brouillon;
     if (this.reponseAffichee || !b || (!b.graphId && !b.resumeIntention)) { host.hidden = true; host.innerHTML = ''; return; }
     const depose = !!b.cree && !!b.graphId;
-    // displayMessageForm (Mailbox 1.0) + convertToEwsId (Mailbox 1.3) : bureau et web seulement ;
-    // sur mobile, displayMessageForm n'existe pas : le brouillon est dans le fil / dossier Brouillons.
-    const peutOuvrir = depose && !this.mobile && supportsMailbox('1.3');
+    // displayMessageForm (Mailbox 1.0) + convertToEwsId (Mailbox 1.3) : bureau et web seulement ; mobile : il n'existe pas.
+    // Nouvel Outlook pour Mac : il n'ouvre pas un brouillon déposé. On propose la réponse préremplie, qui marche.
+    const mac = isMac();
+    const peutOuvrir = depose && !this.mobile && !mac && supportsMailbox('1.3');
     // Outlook de bureau seulement (nouvel Outlook pour Mac) : jamais de lien vers Outlook sur le web.
     const lienWeb = '';
     const alertes = (b.alertes || []).filter(a => a && a.message);
     host.hidden = false;
     host.innerHTML = `
-      <div class="agent-section-title">${depose ? 'Brouillon prêt dans le fil' : 'Brouillon (simulé)'}</div>
+      <div class="agent-section-title">${depose ? 'Brouillon prêt dans le fil' : 'Brouillon préparé'}</div>
       ${b.resumeIntention ? `<p class="agent-resume">« ${escapeHtml(b.resumeIntention)} »</p>` : ''}
       ${b.motif && MOTIF_BROUILLON[b.motif] ? `<div class="agent-muted">${escapeHtml(MOTIF_BROUILLON[b.motif])}${b.prepareLe ? ` · préparé ${escapeHtml(formatDate(b.prepareLe))}` : ''}</div>` : ''}
       ${alertes.length ? `
@@ -909,7 +1045,7 @@ export class AgentPanel {
           ? '<button type="button" class="btn btn-secondary btn-block agent-btn" id="agent-open-draft">Ouvrir le brouillon</button>'
           : lienWeb
             ? '<button type="button" class="btn btn-secondary btn-block agent-btn" id="agent-open-draft-web">Ouvrir le brouillon (Outlook sur le web)</button>'
-            : '<p class="agent-muted">Le brouillon est dans ton dossier Brouillons, dans le fil de ce mail.</p>'}
+            : `<p class="agent-muted">Le brouillon est dans ton dossier Brouillons, dans le fil de ce mail.</p>${mac && !this.mobile ? '<button type="button" class="btn btn-secondary btn-block agent-btn" id="agent-repondre-outlook">Répondre dans Outlook</button>' : ''}`}
       ${depose ? '<div class="agent-muted">Jamais envoyé par l\'agent, sans signature : relis-le et envoie-le toi-même.</div>' : ''}
     `;
     this.$('agent-open-draft')?.addEventListener('click', () => {
@@ -923,6 +1059,7 @@ export class AgentPanel {
       }
     });
     this.$('agent-open-draft-web')?.addEventListener('click', () => openExternal(lienWeb));
+    this.$('agent-repondre-outlook')?.addEventListener('click', () => this.repondreAvec(''));
   }
 
   // ── Pourquoi cette proposition ? ──
@@ -932,14 +1069,11 @@ export class AgentPanel {
     const why = this.$('agent-why');
     if (!wrap || !why) return;
     const rows: Array<[string, string]> = [
-      ['Source', s.source === 'regles' ? 'Règle (sans IA)' : 'Lecture IA unique par l\'agent serveur'],
+      ['Lu par', s.source === 'regles' ? 'ATLAS, sans ARGO' : 'ARGO, une seule fois'],
+      ['Rangé en', PILE_LABELS[s.pile as AgentPile] || 'Pour info'],
     ];
-    if (s.regle) rows.push(['Règle', s.regle]);
-    rows.push(['Pile', PILE_LABELS[s.pile as AgentPile] || s.pile]);
-    if (s.categorie) rows.push(['Catégorie', humanize(s.categorie)]);
-    rows.push(['Mode', s.mode === 'actif' ? 'Actif (actions proposées)' : 'À blanc (observation, aucune action)']);
-    if (s.traiteLe) rows.push(['Traité le', formatDate(s.traiteLe)]);
-    if (typeof s.coutEur === 'number') rows.push(['Coût IA', `${s.coutEur.toFixed(4).replace('.', ',')} €`]);
+    if (s.categorie) rows.push(['Sujet', humanize(s.categorie)]);
+    if (s.traiteLe) rows.push(['Lu le', formatDate(s.traiteLe)]);
     why.innerHTML = `<dl class="agent-why-list">${rows.map(([k, v]) => `<dt>${escapeHtml(k)}</dt><dd>${escapeHtml(v)}</dd>`).join('')}</dl>`;
     wrap.hidden = false;
   }
@@ -959,7 +1093,9 @@ export class AgentPanel {
     const details: string[] = [];
     const n = f.projetsEnCours.length;
     if (n) details.push(`${n} projet${n > 1 ? 's' : ''} en cours`);
-    if (f.ton) details.push(f.ton === 'Amical' ? 'tutoiement' : 'vouvoiement');
+    // Tu ou vous : le calcul de la rédaction (registreComplet). Worker pas encore à jour : ton de la fiche, s'il est clair.
+    const tu = f.registre ? f.registre.tu : f.registre === undefined && f.ton === 'Amical' ? true : f.registre === undefined && f.ton === 'Professionnel' ? false : null;
+    if (tu !== null) details.push(tu ? 'tutoiement' : 'vouvoiement');
     if (f.langue) details.push(`langue ${f.langue}`);
     const fiche = this.$('agent-fiche-contact');
     if (fiche && fiche.dataset.email !== f.email.toLowerCase()) { fiche.dataset.email = f.email.toLowerCase(); void renderFicheContact(fiche, { email: f.email }); }
@@ -1021,7 +1157,8 @@ export class AgentPanel {
       const name = contact?.personneDeContact || it.fromName || email;
       const details: string[] = [];
       if (enCours.length) details.push(`${enCours.length} projet${enCours.length > 1 ? 's' : ''} en cours`);
-      if (profile?.tonPrefere) details.push(profile.tonPrefere === 'Amical' ? 'tutoiement' : 'vouvoiement');
+      if (profile?.tonPrefere === 'Amical') details.push('tutoiement');
+      else if (profile?.tonPrefere === 'Professionnel') details.push('vouvoiement');
       if (profile?.languePreferee) details.push(`langue ${profile.languePreferee}`);
       const known = !!(contact || tier);
       const fiche = this.$('agent-fiche-contact');
