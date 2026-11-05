@@ -17,9 +17,8 @@ import { icon } from '../ui/icons';
 import { inlineLoadingHtml } from '../ui/states';
 import { monterReglagesAssistant } from './assistant-inbox-reglages';
 import { monterAutonomie } from './carte-pret';
+import { ADDIN_VERSION } from '../version';
 
-/** Version affichée : la même que manifest.xml. */
-const ADDIN_VERSION = '1.6.0';
 
 export class SettingsPanel {
   private container: HTMLElement;

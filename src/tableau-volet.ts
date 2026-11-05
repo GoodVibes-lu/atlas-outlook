@@ -72,6 +72,17 @@ export function afficherTableauVolet(opts: OptionsVolet): void {
       retour.innerHTML = `${icon('chevron-right', 14)}<span>Ce mail</span>`;
       retour.addEventListener('click', () => opts.onRetour());
       barre.insertBefore(retour, barre.firstChild);
+      // « Signaler un bug » aussi depuis le tableau de bord (recGoWcq9aPsJWRKF).
+      const signaler = document.createElement('button');
+      signaler.type = 'button';
+      signaler.className = 'tb-btn';
+      signaler.title = 'Signaler un bug';
+      signaler.setAttribute('aria-label', 'Signaler un bug');
+      signaler.innerHTML = icon('flag', 14);
+      signaler.addEventListener('click', () => {
+        void import('./components/signaler-bug').then(m => m.ouvrirSignalerBug({ ecran: 'Tableau de bord', mode: 'Tableau de bord', onInfo: opts.onInfo }));
+      });
+      retour.after(signaler);
     }
   } else if (opts.seance) {
     hote.querySelector<HTMLButtonElement>('#tb-seance-btn')?.click();

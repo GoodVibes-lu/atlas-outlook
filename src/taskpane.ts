@@ -135,6 +135,7 @@ function renderApp(): void {
       <span class="brand" aria-label="ATLAS, GOOD VIBES"><span class="brand-mark" aria-hidden="true"></span><span class="brand-name">ATLAS</span></span>
       <span class="header-context">${isCompose ? 'Rédaction' : 'Lecture'}</span>
       ${mobile ? '' : `<button type="button" class="header-tdb" id="btn-tableau" title="Afficher le tableau de bord ATLAS dans ce volet">${icon('inbox', 16)}<span>Tableau de bord</span></button>`}
+      <button type="button" class="icon-btn" id="btn-signaler" aria-label="Signaler un bug" title="Signaler un bug">${icon('flag', 18)}</button>
       <button type="button" class="icon-btn" id="btn-settings" data-tab="settings" aria-label="Réglages" title="Réglages">${icon('settings', 18)}</button>
     </header>
     ${isCompose ? '' : '<div id="journee-host" hidden></div>'}
@@ -152,6 +153,12 @@ function renderApp(): void {
   // Tableau de bord DANS ce volet (10/10/2026) : la fenêtre de dialogue restait au-dessus de toutes
   // les applications sur Outlook Mac. Le volet bascule en entier, « Ce mail » le ramène.
   app.querySelector('#btn-tableau')?.addEventListener('click', () => ouvrirTableau());
+
+  // « Signaler un bug » (04/11/2026, recGoWcq9aPsJWRKF) : par le worker, avec l'écran du volet, jamais le mail.
+  app.querySelector('#btn-signaler')?.addEventListener('click', () => {
+    const ecran = currentTab === 'settings' ? 'Réglages' : tabs.find(t => t.id === currentTab)?.label || '';
+    void import('./components/signaler-bug').then(m => m.ouvrirSignalerBug({ ecran, mode: isCompose ? 'Rédaction' : 'Lecture', onInfo: showToast }));
+  });
 
   app.querySelector('#btn-settings')?.addEventListener('click', () => {
     switchTab(currentTab === 'settings' ? (previousTab || defaultTab) : 'settings');

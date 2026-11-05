@@ -838,3 +838,18 @@ body.tdb { background: var(--bg); }
 .agent-segment { display: flex; flex-wrap: wrap; gap: 4px; }
 .agent-segment label { display: inline-flex; align-items: center; gap: 4px; padding: 5px 9px; border: 1px solid var(--border-mid); border-radius: var(--r-ctl); font-size: 12px; cursor: pointer; }
 .agent-segment label:has(input:checked) { border-color: var(--accent); background: var(--surface-high); font-weight: 600; }
+
+/* « Signaler un bug » (04/11/2026) : au-dessus du volet, quel que soit l'écran. */
+.signaler-fond {
+  position: fixed; inset: 0; z-index: 1000; display: flex; align-items: flex-start; justify-content: center;
+  padding: 48px 12px 12px; background: rgba(0, 0, 0, 0.45);
+}
+.signaler-carte {
+  width: 100%; max-width: 420px; display: flex; flex-direction: column; gap: 10px; padding: 14px;
+  background: var(--surface); border: 1px solid var(--border-mid); border-radius: var(--r-ctl);
+}
+.signaler-note { margin: 0; font-size: 12px; color: var(--text-2); }
+.signaler-carte textarea { resize: vertical; }
+.signaler-actions { display: flex; justify-content: flex-end; gap: 8px; }
+/* Deux boutons d'icône en en-tête : seul le premier pousse à droite. */
+.header > .icon-btn + .icon-btn { margin-left: 0; }
