@@ -107,11 +107,11 @@ export class ProjectInfoPanel {
       content.innerHTML = emptyHtml({
         icon: 'folder',
         title: 'Aucun projet rattaché',
-        text: 'Ce mail n\'est lié à aucun projet, et ATLAS n\'en reconnaît aucun. Lie-le depuis l\'onglet « Lier ».',
+        text: 'Ce mail n\'est lié à aucun projet, et ATLAS n\'en reconnaît aucun. ',
         action: { id: 'goto-link', label: 'Lier ce mail', icon: 'link' },
       });
       content.querySelector('[data-action="goto-link"]')?.addEventListener('click', () => {
-        document.querySelector<HTMLButtonElement>('.nav-tab[data-tab="link"]')?.click();
+        window.dispatchEvent(new CustomEvent('atlas:ouvrir', { detail: 'projet' }));
       });
       void this.loadArgoCard();
       return;
@@ -168,7 +168,7 @@ export class ProjectInfoPanel {
 
     container.querySelector('#btn-open-atlas')?.addEventListener('click', () => openExternal(lienEcranAtlas('projets', { id: p.id })));
     container.querySelector('#pi-lier')?.addEventListener('click', () => {
-      document.querySelector<HTMLButtonElement>('.nav-tab[data-tab="link"]')?.click();
+      window.dispatchEvent(new CustomEvent('atlas:ouvrir', { detail: 'projet' }));
     });
     container.querySelector('#pi-retry')?.addEventListener('click', () => { void this.detectProject(); });
   }

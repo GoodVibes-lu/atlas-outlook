@@ -48,8 +48,8 @@ const BUDGET_RANGES = [
 ] as const;
 
 const MONTHS = [
-  'Janvier', 'Fevrier', 'Mars', 'Avril', 'Mai', 'Juin',
-  'Juillet', 'Aout', 'Septembre', 'Octobre', 'Novembre', 'Decembre',
+  'Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin',
+  'Juillet', 'Août', 'Septembre', 'Octobre', 'Novembre', 'Décembre',
 ] as const;
 
 function normalize(str: string): string {
@@ -203,7 +203,7 @@ export class CreateProjectPanel {
           ${PROJECT_TYPES.map(t => `
             <label class="checkbox-pill" style="display:inline-flex;align-items:center;gap:5px;padding:4px 9px;border:1px solid var(--border-mid);font-size:12px;cursor:pointer;user-select:none;">
               <input type="checkbox" value="${escapeHtml(t)}" style="margin:0;width:14px;height:14px;accent-color:var(--accent-ink);" />
-              ${escapeHtml(t)}
+              ${escapeHtml(t === 'Evenementiel' ? 'Événementiel' : t)}
             </label>
           `).join('')}
         </div>
@@ -523,7 +523,7 @@ export class CreateProjectPanel {
           <dl class="facts"><dt>Client</dt><dd>${this.escapeHtml(this.selectedClientName)}</dd></dl>
           ${mailLie
             ? `<p class="status-linked" style="margin-top:10px;">${icon('link', 14)}Ce mail est lié au projet</p>`
-            : '<p class="agent-error" role="alert" style="margin-top:10px;">Projet créé, mais ce mail n\'a pas pu y être lié : lie-le depuis l\'onglet Lier.</p>'}
+            : '<p class="agent-error" role="alert" style="margin-top:10px;">Projet créé, mais ce mail n\'a pas pu y être lié : lie-le depuis « Projet ».</p>'}
         </article>
       `;
     } catch (err) {

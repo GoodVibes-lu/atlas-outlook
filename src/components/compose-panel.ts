@@ -273,7 +273,7 @@ export class ComposePanel {
     try {
       const item = Office.context.mailbox.item;
       if (!item) {
-        recipientInfo.innerHTML = '<p class="empty-state">Aucun email selectionne</p>';
+        recipientInfo.innerHTML = '<p class="empty-state">Aucun mail sélectionné</p>';
         return;
       }
 

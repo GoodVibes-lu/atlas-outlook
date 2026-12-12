@@ -17,6 +17,6 @@
   },
   "dependencies": {
     "@azure/msal-browser": "^5",
-    "dompurify": "^3.4.16"
+    "dompurify": "^3.5.1"
   }
 }

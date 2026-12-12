@@ -112,7 +112,7 @@ function candidatsDe(a: ActionProposee): CandidatChoix[] {
   if (!Array.isArray(c)) return [];
   return c
     .filter((x: any) => x && typeof x.id === 'string' && x.id)
-    .map((x: any) => ({ id: x.id, libelle: String(x.libelle || x.id), score: x.score, signaux: x.signaux }));
+    .map((x: any) => ({ id: x.id, libelle: String(x.libelle || 'Sans titre'), score: x.score, signaux: x.signaux }));
 }
 
 /** Choix de projet requis : avertissement « Projet à choisir… » ou candidats sans projet retenu. */
@@ -133,7 +133,7 @@ function selectProjetHtml(i: number, candidats: CandidatChoix[], courant = ''): 
 }
 
 type Choix = { id: string; libelle: string };
-const choixDe = (v: unknown): Choix[] => (Array.isArray(v) ? v : []).filter((x: any) => x && typeof x.id === 'string' && x.id).map((x: any) => ({ id: x.id, libelle: String(x.libelle || x.id) }));
+const choixDe = (v: unknown): Choix[] => (Array.isArray(v) ? v : []).filter((x: any) => x && typeof x.id === 'string' && x.id).map((x: any) => ({ id: x.id, libelle: String(x.libelle || 'Sans titre') }));
 
 /** Devis fournisseur (07/10/2026, parité « Offre reçue ») : demande de devis et pièce jointe à choisir. */
 function selectDevisHtml(i: number, a: ActionProposee): string {

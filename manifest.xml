@@ -7,6 +7,9 @@
   pas pris en charge sur Outlook iPhone / Android. Celui-ci se déploie par le Centre
   d'administration Microsoft 365 (Applications intégrées) ou en chargement latéral.
 
+  2.0.0 (12/12/2026) : le volet s'ouvre aussi sans mail (SupportsNoItemContext) et sur plusieurs mails
+  choisis (SupportsMultiSelect), Mailbox 1.13. Ordre des balises : celui de la documentation Microsoft.
+
   Surfaces :
     - Panneau LECTURE : bureau (Windows classique, nouvel Outlook, Mac), web (DesktopFormFactor,
       épinglable : SupportsPinning). Mobile : bloc MobileFormFactor conservé mais INACTIF depuis la
@@ -30,11 +33,11 @@
            xsi:type="MailApp">
 
   <Id>4f0d857e-bcc2-4f63-bc08-322e21ec2acc</Id>
-  <Version>1.6.0</Version>
+  <Version>2.0.0</Version>
   <ProviderName>GOOD VIBES</ProviderName>
   <DefaultLocale>fr-FR</DefaultLocale>
   <DisplayName DefaultValue="ATLAS" />
-  <Description DefaultValue="Agent d'inbox ATLAS : état du mail, actions, correspondant, brouillons et liaison aux projets · GOOD VIBES" />
+  <Description DefaultValue="Chaque mail préparé par ARGO : projet, équipe, facture, réponse. Tu valides en un clic · GOOD VIBES" />
   <IconUrl DefaultValue="https://goodvibes-lu.github.io/atlas-outlook/assets/icon-64.png" />
   <HighResolutionIconUrl DefaultValue="https://goodvibes-lu.github.io/atlas-outlook/assets/icon-128.png" />
   <SupportUrl DefaultValue="https://vibes.lu" />
@@ -139,6 +142,7 @@
                         <Action xsi:type="ShowTaskpane">
                           <SourceLocation resid="taskpaneTableauUrl" />
                           <SupportsPinning>true</SupportsPinning>
+                          <SupportsNoItemContext>true</SupportsNoItemContext>
                         </Action>
                       </Item>
 
@@ -157,6 +161,8 @@
                         <Action xsi:type="ShowTaskpane">
                           <SourceLocation resid="taskpaneReadUrl" />
                           <SupportsPinning>true</SupportsPinning>
+                          <SupportsNoItemContext>true</SupportsNoItemContext>
+                          <SupportsMultiSelect>true</SupportsMultiSelect>
                         </Action>
                       </Item>
 
@@ -438,13 +444,13 @@
           <bt:String id="tableauBtnLabel" DefaultValue="Tableau de bord" />
         </bt:ShortStrings>
         <bt:LongStrings>
-          <bt:String id="readBtnDesc" DefaultValue="Ce que l'agent ATLAS a compris de ce mail, actions proposées, correspondant ; lier ou créer un projet" />
-          <bt:String id="composeBtnDesc" DefaultValue="Réponses rapides, brouillon et modèles ATLAS, avec le ton adapté par ARGO" />
+          <bt:String id="readBtnDesc" DefaultValue="Ce qu'ARGO a préparé pour ce mail, à valider en un clic ; ta journée quand aucun mail n'est ouvert" />
+          <bt:String id="composeBtnDesc" DefaultValue="Dis l'essentiel, ARGO rédige ; modèles et contrôle avant l'envoi" />
           <bt:String id="reunionBtnDesc" DefaultValue="Proposer un point à l'ordre du jour de cette réunion (titre, durée, projet lié, pièce), ou confier le tien si tu es absent" />
           <bt:String id="ctxMenuDesc" DefaultValue="Lier, consulter ou créer un projet ATLAS depuis le menu contextuel" />
-          <bt:String id="ctxLinkDesc" DefaultValue="Lier cet email à un projet existant dans ATLAS" />
-          <bt:String id="ctxInfoDesc" DefaultValue="Afficher les informations du projet lié à cet email" />
-          <bt:String id="ctxCreateDesc" DefaultValue="Créer un nouveau projet ATLAS à partir de cet email" />
+          <bt:String id="ctxLinkDesc" DefaultValue="Lier ce mail à un projet ATLAS" />
+          <bt:String id="ctxInfoDesc" DefaultValue="Afficher le projet de ce mail" />
+          <bt:String id="ctxCreateDesc" DefaultValue="Créer un projet ATLAS à partir de ce mail" />
           <bt:String id="doneBtnDesc" DefaultValue="Marquer ce mail comme traité : il passe en lu et reste dans son dossier" />
           <bt:String id="snoozeBtnDesc" DefaultValue="Le mail sort de « à traiter » et revient demain à 8 h" />
           <bt:String id="archiveBtnDesc" DefaultValue="Ranger ce mail dans le dossier Archives (annulable dans le volet ATLAS)" />

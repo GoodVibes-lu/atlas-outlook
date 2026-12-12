@@ -1,5 +1,5 @@
 /**
- * send-check-panel.ts — Onglet « 🛡️ Vérifier » du panneau RÉDACTION (bureau et web uniquement) :
+ * send-check-panel.ts · Données ATLAS du contrôle avant l'envoi (écran Rédiger : ecran/ecrire.ts) :
  * contrôles avant l'envoi de l'agent d'inbox (phase 2, `.claude/BACKLOG-AGENT-INBOX.md`).
  *
  * Lit le message en cours (objet, destinataires, corps HTML avec le fil cité, pièces jointes) et
@@ -31,13 +31,9 @@
  * intégrées) et Mailbox 1.12 dans les Requirements du VersionOverrides (coupe le mobile).
  */
 
-import { checkAvantEnvoi, hasBlocking, momentEnvoi, GENERIC_DOMAINS, type SendCheckProblem, type SendCheckInput } from '../utils/send-check';
+import { GENERIC_DOMAINS, type SendCheckInput } from '../utils/send-check';
 import { readComposeItem } from '../utils/send-check-office';
 import { getAllContacts, getAllTiers, getAllProjets, getLinkedConversationIds, fetchContactArgoProfile } from '../api/airtable';
-import { supportsMailbox } from '../api/platform';
-import { escapeHtml } from './agent-lists';
-import { humanError } from '../api/net';
-import { icon } from '../ui/icons';
 
 /** Lecture du message en cours : utils/send-check-office.ts (partagé avec le gestionnaire d'envoi). */
 export { readComposeItem };
@@ -93,103 +89,5 @@ export async function enrichWithAtlas(input: SendCheckInput & { conversationId: 
   } catch (e) {
     console.warn('[SendCheck] données ATLAS indisponibles, contrôles locaux seulement :', e);
     return { input, atlas: false };
-  }
-}
-
-export class SendCheckPanel {
-  private container: HTMLElement;
-  private busy = false;
-  private destroyed = false;
-
-  constructor(container: HTMLElement) {
-    this.container = container;
-    this.render();
-    this.run();
-  }
-
-  destroy(): void {
-    this.destroyed = true;
-    this.container.innerHTML = '';
-  }
-
-  private render(): void {
-    this.container.innerHTML = `
-      <div class="panel-scroll">
-        <div class="section-heading">Relire avant envoi</div>
-        <p class="agent-muted" style="margin-bottom:8px;">Pièce jointe annoncée, mauvais destinataire, fournisseur visible du client, tutoiement d'un client, langue, dates du projet, « Cordialement », heure d'envoi. Sans IA, rien n'est envoyé.</p>
-        <div id="send-check-result" class="send-check-result"></div>
-        <div id="send-check-moment"></div>
-        <button type="button" class="btn btn-primary btn-block agent-btn" id="send-check-run">Relire avant envoi</button>
-      </div>
-    `;
-    this.container.querySelector('#send-check-run')?.addEventListener('click', () => this.run());
-  }
-
-  private async run(): Promise<void> {
-    if (this.busy) return;
-    const host = this.container.querySelector<HTMLElement>('#send-check-result');
-    const btn = this.container.querySelector<HTMLButtonElement>('#send-check-run');
-    if (!host) return;
-    this.busy = true;
-    if (btn) btn.disabled = true;
-    host.innerHTML = '<div class="agent-loading"><div class="spinner"></div><span>Vérification…</span></div>';
-    try {
-      const local = await readComposeItem();
-      const { input, atlas } = await enrichWithAtlas(local);
-      if (this.destroyed) return;
-      const problems = checkAvantEnvoi(input);
-      this.renderResult(host, problems, { atlas, pjConnue: input.piecesJointes !== null && input.piecesJointes !== undefined });
-      this.renderMoment(input);
-    } catch (e) {
-      if (this.destroyed) return;
-      host.innerHTML = `<p class="agent-muted">Vérification impossible (${escapeHtml(humanError(e))}).</p>`;
-    } finally {
-      this.busy = false;
-      if (btn) { btn.disabled = false; btn.textContent = 'Revérifier'; }
-    }
-  }
-
-  /** Envoi au bon moment : heure du destinataire principal, « Différer l'envoi » (Mailbox 1.13) ou rappel. */
-  private renderMoment(input: SendCheckInput): void {
-    const host = this.container.querySelector<HTMLElement>('#send-check-moment');
-    if (!host) return;
-    const dest = [...(input.to || [])].find(r => !/@vibes\.lu$/i.test(r.email));
-    const m = dest ? momentEnvoi(Date.now(), dest.email) : null;
-    if (!m?.horsHeures || !m.conseil) { host.innerHTML = ''; return; }
-    const item = Office.context.mailbox?.item as any;
-    const differable = supportsMailbox('1.13') && typeof item?.delayDeliveryTime?.setAsync === 'function';
-    host.innerHTML = `
-      <div class="send-check-item">${icon('clock', 14)}<span>Il est ${escapeHtml(m.heureLocale)} chez ${escapeHtml(dest!.name || dest!.email)}${m.fuseau !== 'Europe/Luxembourg' ? ` (${escapeHtml(m.fuseau)})` : ''}, hors de ses heures de bureau. Mieux reçu le ${escapeHtml(m.libelle || '')}.</span></div>
-      ${differable
-        ? `<button type="button" class="btn btn-secondary btn-block" id="send-check-differer">${icon('clock', 14)}Différer l'envoi au ${escapeHtml(m.libelle || '')}</button>`
-        : '<p class="agent-muted">Pour différer : flèche à côté d\'« Envoyer », puis « Programmer l\'envoi ».</p>'}
-      <p class="agent-muted">Le délai pour annuler un envoi se règle dans les paramètres d'Outlook (rédaction), pas dans ATLAS.</p>`;
-    host.querySelector('#send-check-differer')?.addEventListener('click', () => {
-      try {
-        item.delayDeliveryTime.setAsync(new Date(m.conseil!), (r: Office.AsyncResult<void>) => {
-          const ok = r.status === Office.AsyncResultStatus.Succeeded;
-          host.insertAdjacentHTML('beforeend', `<p class="agent-muted">${ok ? 'Envoi différé : clique « Envoyer », Outlook le garde jusqu\'à l\'heure prévue.' : `Report impossible (${escapeHtml(r.error?.message || 'Outlook')}) : utilise « Programmer l'envoi ».`}</p>`);
-        });
-      } catch (e) { host.insertAdjacentHTML('beforeend', `<p class="agent-muted">Report impossible (${escapeHtml(humanError(e))}).</p>`); }
-    });
-  }
-
-  private renderResult(host: HTMLElement, problems: SendCheckProblem[], ctx: { atlas: boolean; pjConnue: boolean }): void {
-    const notes: string[] = [];
-    if (!ctx.atlas) notes.push('Fiches ATLAS indisponibles : homonymes et clients d\'autres projets non vérifiés.');
-    if (!ctx.pjConnue) notes.push('Pièces jointes illisibles dans cette version d\'Outlook : contrôle sauté.');
-    const notesHtml = notes.map(n => `<p class="agent-muted">${escapeHtml(n)}</p>`).join('');
-    if (!problems.length) {
-      host.innerHTML = `<div class="send-check-ok">${icon('check-circle', 16)}Rien à signaler : tu peux envoyer.</div>${notesHtml}`;
-      return;
-    }
-    const bloquant = hasBlocking(problems);
-    host.innerHTML = `
-      <div class="send-check-head ${bloquant ? 'is-blocking' : ''}">${bloquant ? 'À corriger avant d\'envoyer' : 'À vérifier'} (${problems.length})</div>
-      <ul class="send-check-list">
-        ${problems.map(p => `<li class="send-check-item ${p.gravite === 'bloquant' ? 'is-blocking' : ''}">${icon(p.gravite === 'bloquant' ? 'x' : 'alert', 14)}<span>${escapeHtml(p.message)}</span></li>`).join('')}
-      </ul>
-      ${notesHtml}
-    `;
   }
 }

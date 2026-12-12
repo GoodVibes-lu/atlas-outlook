@@ -26,6 +26,7 @@ import { annulerAction } from '../api/agent';
 import { renderClasserOutlook } from './agent-dossiers';
 import { boiteDuMail, paramsMailCourant } from '../api/vue-mail';
 import { LIBELLES_URGENCE, niveauFiche } from '../api/urgence';
+import { titreDuMail } from '../ecran/modele-mail';
 
 const CATEGORIES = [
   'demande_devis', 'validation_client', 'refus_client', 'question_staff',
@@ -69,6 +70,9 @@ function urgencyHtml(score: number): string {
     <span class="urgency-label">${label}</span>
   </span>`;
 }
+
+/** Jamais un nom technique à l'écran : thème inconnu ici = titre de l'écran du mail. */
+const libelleCategorie = (c: string): string => CATEGORY_LABELS[c] || titreDuMail(c);
 
 const STATUS_LABELS: Record<string, string> = {
   done: 'Traité', snoozed: 'Plus tard', archived: 'Archivé', inbox: 'À traiter',
@@ -186,7 +190,7 @@ export class IAPanel {
 
   private render(): void {
     const tag = this.tag!;
-    const catLabel = CATEGORY_LABELS[tag.category] || tag.category;
+    const catLabel = libelleCategorie(tag.category);
     const status = tag.inboxStatus;
     this.root.innerHTML = `
       <div class="panel-scroll stack">
@@ -207,7 +211,7 @@ export class IAPanel {
           <div class="disclosure-body stack-sm">
             <label class="form-label" for="ia-cat-select">Le bon thème</label>
             <select id="ia-cat-select" class="form-input">
-              ${CATEGORIES.map(cat => `<option value="${cat}" ${cat === tag.category ? 'selected' : ''}>${escapeHtml(CATEGORY_LABELS[cat] || cat)}</option>`).join('')}
+              ${CATEGORIES.map(cat => `<option value="${cat}" ${cat === tag.category ? 'selected' : ''}>${escapeHtml(libelleCategorie(cat))}</option>`).join('')}
             </select>
             <button type="button" data-ia="correct" class="btn btn-secondary btn-sm">${icon('check', 14)}Enregistrer, ARGO apprend</button>
             <button type="button" data-ia="reanalyze" class="btn btn-argo btn-sm" ${isAiAvailable() ? '' : 'disabled'}>${icon('bolt', 14)}<span>Refaire le tri avec ARGO</span><span class="argo-tag" aria-hidden="true">IA</span></button>
@@ -267,7 +271,7 @@ export class IAPanel {
     btn.disabled = false;
     if (!ok) { showToast('Correction impossible pour le moment : réessaie.', 'error'); return; }
     this.tag.category = newCat;
-    showToast(`Catégorie corrigée : ${CATEGORY_LABELS[newCat] || newCat}`, 'success');
+    showToast(`Catégorie corrigée : ${libelleCategorie(newCat)}`, 'success');
     this.render();
   }
 
@@ -305,7 +309,7 @@ export class IAPanel {
         id: upserted.id, emailId: this.mail.restId, category: analysis.category, urgencyScore: analysis.urgencyScore,
         summary: analysis.summary, inboxStatus: 'inbox', linkedProjetId: this.tag?.linkedProjetId,
       };
-      showToast(`Trié : ${CATEGORY_LABELS[analysis.category] || analysis.category}`, 'success');
+      showToast(`Trié : ${libelleCategorie(analysis.category)}`, 'success');
       return true;
     } catch (e) {
       console.warn('[IAPanel] reanalyze failed:', e);

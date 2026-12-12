@@ -11,9 +11,10 @@
  * Une écriture qui échoue est dite (04/11/2026) : `partiel` quand une seule des deux voies a marché ;
  * les deux en échec : une erreur, jamais de succès annoncé.
  */
-import { archiveTag, getEmailTagByConversationId, getEmailTagByEmailId, markTagDone, snoozeTag, type EmailTag } from './airtable';
+import { archiveTag, getEmailTagByConversationId, getEmailTagByEmailId, markTagDone, rouvrirTag, snoozeTag, type EmailTag } from './airtable';
 import { workerRequest } from './worker';
-import { invalidateJournee } from './agent';
+import { annulerAction, invalidateJournee, retirerPlusTard } from './agent';
+import { annulerGroupe } from './seance';
 import { humanError } from './net';
 
 export interface MailCourant {
@@ -31,6 +32,8 @@ export interface ResultatAction {
   message: string;
   /** Action annulable par agent/annuler (archivage). */
   actionId?: string;
+  /** Défait tout ce qui a été fait (mail remis à sa place, non lu, fiche de tri rouverte). */
+  annuler?: () => Promise<void>;
   /** Une seule des deux écritures a réussi : la phrase dit laquelle. */
   partiel?: boolean;
 }
@@ -52,7 +55,7 @@ function ficheDuMail(m: Pick<MailCourant, 'restId'>, fiche: EmailTag | null): Em
   return fiche && (!fiche.emailId || !m.restId || fiche.emailId === m.restId) ? fiche : null;
 }
 
-type ReponseGroupe = { faits?: number; echecs?: number; actionIds?: string[]; dossier?: { chemin: string } };
+type ReponseGroupe = { faits?: number; echecs?: number; actionIds?: string[]; lus?: Array<{ messageId: string; graphId: string }>; dossier?: { chemin: string } };
 
 /** Écriture par le worker : le résultat, ou le motif de l'échec. */
 async function groupe(action: 'archiver' | 'marquer-lu', m: MailCourant, o: { traite?: boolean } = {}): Promise<{ ok: ReponseGroupe | null; motif: string }> {
@@ -73,7 +76,14 @@ export async function marquerTraite(m: MailCourant, tag?: EmailTag | null): Prom
   invalidateJournee();
   if (!lu.ok) return { message: 'Noté traité dans ATLAS, mais pas marqué lu dans Outlook : réessaie.', partiel: true };
   if (fiche && !okFiche) return { message: 'Marqué lu dans Outlook, mais le tri ATLAS n\'a pas suivi : réessaie.', partiel: true };
-  return { message: 'Traité : marqué lu. Le mail reste dans son dossier.' };
+  return { message: 'Traité : marqué lu. Le mail reste dans son dossier.', annuler: () => annulerTraite({ lus: lu.ok?.lus || [], ...(fiche ? { ficheId: fiche.id } : {}), ...(m.mailbox ? { mailbox: m.mailbox } : {}) }) };
+}
+
+/** « Annuler » de Traité : mail de nouveau non lu et à traiter, fiche de tri rouverte. */
+export async function annulerTraite(p: { lus: Array<{ messageId: string; graphId: string }>; ficheId?: string; mailbox?: string }): Promise<void> {
+  if (p.lus.length) await annulerGroupe({ actionIds: [], lus: p.lus, ...(p.mailbox ? { mailbox: p.mailbox } : {}) });
+  if (p.ficheId) await rouvrirTag(p.ficheId);
+  invalidateJournee();
 }
 
 export async function reporterDemain(m: MailCourant, tag?: EmailTag | null): Promise<ResultatAction> {
@@ -87,7 +97,10 @@ export async function reporterDemain(m: MailCourant, tag?: EmailTag | null): Pro
   if (!okFiche && !okAgent) throw new Error(motif || INCONNU);
   invalidateJournee();
   if (!okAgent) return { message: 'Noté dans ATLAS, mais le mail ne reviendra pas seul demain : réessaie.', partiel: true };
-  return { message: 'Plus tard : le mail revient demain à 8 h.' };
+  return {
+    message: 'Plus tard : le mail revient demain à 8 h.',
+    annuler: async () => { await retirerPlusTard(m.messageId); if (fiche && okFiche) await rouvrirTag(fiche.id); invalidateJournee(); },
+  };
 }
 
 export async function archiverMail(m: MailCourant, tag?: EmailTag | null): Promise<ResultatAction> {
@@ -97,5 +110,5 @@ export async function archiverMail(m: MailCourant, tag?: EmailTag | null): Promi
   invalidateJournee();
   const actionId = r.ok?.actionIds?.[0];
   if (!r.ok) return { message: `Noté archivé dans ATLAS, mais le mail n'a pas bougé : ${r.motif || 'réessaie'}`, partiel: true };
-  return { message: `Archivé dans ${r.ok.dossier?.chemin || 'Archives'}`, ...(actionId ? { actionId } : {}) };
+  return { message: `Archivé dans ${r.ok.dossier?.chemin || 'Archives'}`, ...(actionId ? { actionId, annuler: async () => { await annulerAction(actionId); if (fiche && okFiche) await rouvrirTag(fiche.id); invalidateJournee(); } } : {}) };
 }

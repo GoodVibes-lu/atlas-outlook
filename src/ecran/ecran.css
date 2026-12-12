@@ -1,0 +1,129 @@
+/* ── ATLAS dans Outlook · les écrans du volet (maquette validée le 12/12/2026,
+ * .claude/apercus/outlook/complement-v1.html). Tout est sous #app : le tableau de bord garde styles.css.
+ * Les panneaux métier réutilisés prennent les mêmes couleurs, coins et boutons (bas du fichier). ── */
+@font-face { font-family: Raj; font-weight: 500; font-display: swap; src: url('../fonts/Rajdhani-500.ttf') format('truetype'); }
+@font-face { font-family: Raj; font-weight: 700; font-display: swap; src: url('../fonts/Rajdhani-700.ttf') format('truetype'); }
+
+:root {
+  --fond: #f4f2ec; --surf: #ffffff; --creux: #ece9e0; --bord: #e0dccf; --bord2: #c9c3b1;
+  --txt: #141308; --txt2: #4a473d; --mut: #6b6655; --j: #ffe000; --jd: #fff8cc;
+  --vert: #1b7044; --vd: #e6f3eb; --or: #8a4b00; --od: #fcf0df; --foc: #2b5bd7;
+  --ombre: 0 1px 2px rgba(20, 19, 8, .07), 0 6px 18px rgba(20, 19, 8, .07);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --fond: #121210; --surf: #1d1d19; --creux: #0d0d0b; --bord: #33322b; --bord2: #504d42;
+    --txt: #f3f1e8; --txt2: #c6c2b3; --mut: #9a9583; --jd: #2e2a0c;
+    --vert: #7fd0a0; --vd: #14281c; --or: #f0be6a; --od: #2c2110; --foc: #8fb0ff;
+    --ombre: 0 0 0 1px rgba(255, 255, 255, .03), 0 8px 22px rgba(0, 0, 0, .4);
+  }
+}
+:root[data-theme="dark"] {
+  --fond: #121210; --surf: #1d1d19; --creux: #0d0d0b; --bord: #33322b; --bord2: #504d42;
+  --txt: #f3f1e8; --txt2: #c6c2b3; --mut: #9a9583; --jd: #2e2a0c;
+  --vert: #7fd0a0; --vd: #14281c; --or: #f0be6a; --od: #2c2110; --foc: #8fb0ff;
+  --ombre: 0 0 0 1px rgba(255, 255, 255, .03), 0 8px 22px rgba(0, 0, 0, .4);
+}
+
+/* ── Coque ── */
+#app.v {
+  --bg: var(--fond); --surface: var(--surf); --surface-high: var(--creux); --surface-sunk: var(--creux);
+  --border: var(--bord); --border-mid: var(--bord2); --text: var(--txt); --text-2: var(--txt2); --text-3: var(--mut);
+  --success: var(--vert); --success-bg: var(--vd); --warning: var(--or); --warning-bg: var(--od); --focus: var(--foc);
+  --shadow: var(--ombre); --r-ctl: 6px; --r-card: 8px;
+  --police: Raj, -apple-system, 'Helvetica Neue', Arial, sans-serif;
+  height: 100vh; display: flex; flex-direction: column; position: relative; overflow: hidden;
+  background: var(--fond); color: var(--txt); font: 14px/1.45 -apple-system, 'Helvetica Neue', Arial, sans-serif;
+}
+body.en-tableau #app.v { display: none; }
+.v button { font: inherit; color: inherit; cursor: pointer; }
+.v :focus-visible { outline: 3px solid var(--foc); outline-offset: 2px; }
+.v .l:focus-visible { outline-offset: -3px; }
+.v .h { display: flex; align-items: center; gap: 9px; padding: 9px 12px; background: var(--surf); border-bottom: 1px solid var(--bord); flex: none; }
+.v .h img { width: 26px; height: 26px; border-radius: 6px; }
+.v .h strong { font: 700 17px var(--police); letter-spacing: .06em; }
+.v .jr { margin-left: auto; border: 1px solid var(--bord2); background: none; border-radius: 20px; padding: 4px 12px; font: 700 14.5px var(--police); }
+.v .jr:hover, .v .b:hover, .v .pied button:hover { border-color: var(--txt); }
+.v .ecran { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; }
+.v .s { flex: 1; min-height: 0; overflow: auto; padding: 14px 12px; }
+.v .q { font: 700 21px/1.15 var(--police); margin-bottom: 5px; overflow-wrap: anywhere; }
+.v .urgent { font: 700 13px var(--police); background: var(--od); color: var(--or); border-radius: 20px; padding: 2px 9px; vertical-align: 3px; white-space: nowrap; }
+.v .dit { color: var(--txt2); margin-bottom: 12px; overflow-wrap: anywhere; }
+
+/* ── Cartes et lignes ── */
+.v .carte { background: var(--surf); border: 1px solid var(--bord); border-radius: 8px; box-shadow: var(--ombre); margin: 0 0 12px; overflow: hidden; padding: 0; list-style: none; }
+.v .l { display: flex; gap: 10px; padding: 9px 12px; border: 0; border-top: 1px solid var(--bord); align-items: flex-start; width: 100%; text-align: left; background: none; }
+.v .l:first-child { border-top: 0; }
+.v .l > div { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+.v .l b { font-weight: 600; display: block; }
+.v .l small { color: var(--mut); font-size: 12.5px; display: block; }
+.v .l small.une { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.v button.l:hover { background: var(--jd); }
+.v .r { width: 19px; height: 19px; border-radius: 50%; flex: none; display: grid; place-items: center; font-size: 12px; font-weight: 700; background: var(--vd); color: var(--vert); margin-top: 1px; }
+.v .r.a { background: var(--od); color: var(--or); }
+.v .r.n { background: var(--creux); color: var(--mut); }
+.v .ctx .l { flex-wrap: wrap; }
+.v .ctx .l em { font-style: normal; color: var(--mut); width: 56px; flex: none; }
+.v .ctx .l > small { flex-basis: 100%; padding-left: 66px; }
+.v .ctx .val { flex: 1; min-width: 0; text-align: left; background: none; border: 0; padding: 0; overflow-wrap: anywhere; }
+.v .ctx .val:hover { text-decoration: underline; text-underline-offset: 2px; }
+.v .attente .r { background: var(--creux); }
+.v .attente i { display: block; height: 11px; margin: 5px 0; border-radius: 4px; background: var(--creux); }
+
+/* ── Boutons ── */
+.v .b { display: block; width: 100%; border: 1px solid var(--bord2); background: var(--surf); border-radius: 6px; padding: 9px 12px; font: 700 16px var(--police); margin-bottom: 8px; }
+.v .b.j { background: var(--j); border-color: var(--j); color: #141308; padding: 12px; font-size: 18px; }
+.v .b.j:hover { background: #f2d500; }
+.v .b[disabled] { opacity: .55; cursor: default; }
+.v .lien { background: none; border: 0; padding: 0; text-decoration: underline; text-underline-offset: 2px; color: var(--txt2); font-size: 13px; flex: none; }
+.v .lien.centre { display: block; margin: 0 auto 14px; padding: 3px 8px; }
+.v .lien.retour { display: block; margin-bottom: 12px; padding: 2px 0; }
+.v .note { font-size: 12.5px; color: var(--mut); text-align: center; margin: 2px 0 14px; }
+.v .fait { background: var(--vd); color: var(--vert); border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; display: flex; gap: 10px; align-items: center; }
+.v .fait b { flex: 1; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+.v .fait .lien { color: inherit; }
+.v .erreur { background: var(--od); color: var(--or); border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; overflow-wrap: anywhere; }
+.v .seg { display: flex; gap: 6px; margin-bottom: 12px; }
+.v .seg > span { flex: 1; min-width: 0; }
+.v .seg > span:has([data-bascule][hidden]) { display: none; }
+.v .seg .b { margin: 0; font-size: 14.5px; padding: 7px 4px; }
+.v .seg .b[aria-pressed="true"] { background: var(--txt); color: var(--surf); border-color: var(--txt); }
+.v textarea { width: 100%; font: inherit; color: inherit; border: 1px solid var(--bord2); border-radius: 6px; background: var(--surf); padding: 10px; resize: vertical; line-height: 1.45; margin-bottom: 8px; display: block; }
+.v .duo-b { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 6px; }
+.v .duo-b .b { font-size: 14.5px; padding: 8px 6px; }
+.v .coche { display: flex; gap: 8px; align-items: center; margin: 0 0 10px; font-size: 13px; color: var(--txt2); }
+.v .courtes { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-bottom: 12px; }
+.v .courtes .lien { text-align: left; flex: 0 1 auto; }
+
+/* ── Pied et feuille « Plus » ── */
+.v .pied { display: grid; grid-template-columns: repeat(var(--n, 4), 1fr); gap: 6px; padding: 9px 12px; background: var(--surf); border-top: 1px solid var(--bord); flex: none; }
+.v .pied button { border: 1px solid transparent; background: none; border-radius: 6px; padding: 5px 0; font: 700 14px var(--police); display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.v .pied button[disabled] { opacity: .55; }
+.v .voile { position: absolute; inset: 0; z-index: 2; }
+.v .plus { position: absolute; inset: auto 0 0 0; background: var(--surf); border-top: 1px solid var(--bord2); border-radius: 14px 14px 0 0; box-shadow: 0 -14px 44px rgba(20, 19, 8, .28); padding: 14px 12px; max-height: 88%; overflow: auto; z-index: 3; }
+.v .plus h3 { font: 700 18px var(--police); display: flex; justify-content: space-between; margin-bottom: 8px; }
+.v .plus h3 .lien { font: 13px -apple-system, 'Helvetica Neue', Arial, sans-serif; }
+.v .plus h4 { font-size: 12.5px; color: var(--mut); font-weight: 600; margin: 12px 0 5px; }
+.v .plus .g { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.v .plus .g .b { margin: 0; font-size: 14.5px; padding: 8px 6px; }
+
+/* ── Panneaux métier dans ces écrans : mêmes boutons, titres et marges ── */
+.v .panel-scroll { padding: 0; }
+.v .bloc:not(:empty) { margin-bottom: 14px; }
+.v .pile { padding: 0 12px 10px; }
+.v .btn { font: 700 15px var(--police); min-height: 36px; padding: 7px 12px; white-space: normal; }
+.v .btn-primary { font-size: 17px; min-height: 44px; color: #141308; } /* encre sur jaune, en clair comme en sombre */
+.v .section-heading, .v .agent-section-title { font: 700 17px/1.2 var(--police); letter-spacing: 0; text-transform: none; color: var(--txt); }
+.v .section-heading::before, .v .agent-section-title::before { display: none; }
+.v .eyebrow, .v .badge { text-transform: none; letter-spacing: 0; font-size: 12px; font-weight: 600; }
+.v .help, .v .agent-muted, .v .form-label { font-size: 12.5px; }
+.v [data-zone="suite"]:not(:empty), .v [data-zone="equipe"], .v [data-zone="detections"], .v [data-zone="securite"], .v [data-zone="soir"] { margin-bottom: 12px; }
+
+/* Panne : une seule phrase à l'écran. */
+.v [data-panne] [data-zone="equipe"] { display: none; }
+/* Corriger le tri : un seul bouton jaune, « Déplacer ». */
+.v [data-cle="tri"] button[data-action="done"] { background: var(--panneau, transparent); border-color: var(--border-mid); color: var(--txt); font-size: 15px; }
+.v [data-zone="suite"] button { margin-top: 8px; }
+/* L'écran porte déjà son titre : celui du panneau réutilisé ne le répète pas. */
+.v [data-cle="offre"] .agent-section-title, .v [data-cle="dossier"] .agent-section-title, .v [data-cle="dossier"] .section-heading,
+.v [data-cle="question"] .agent-section-title, .v [data-cle="question"] .section-heading { display: none; }

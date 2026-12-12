@@ -317,7 +317,7 @@ export async function getEmailTagByConversationId(conversationId: string): Promi
   } catch (e) { if (isUnreachable(e)) throw e; return null; }
 }
 
-async function setTagStatus(tagRecordId: string, status: 'done' | 'snoozed' | 'archived', until?: Date): Promise<boolean> {
+async function setTagStatus(tagRecordId: string, status: 'done' | 'snoozed' | 'archived' | 'inbox', until?: Date): Promise<boolean> {
   if (!tagRecordId) return false;
   try {
     await callAtlasWorker('tags/status', { tagId: tagRecordId, status, until: until?.toISOString() });
@@ -333,6 +333,11 @@ export function markTagDone(tagRecordId: string): Promise<boolean> {
 /** Reporte un tag jusqu'à `until` (par défaut : demain 8h, calculé par le worker). */
 export function snoozeTag(tagRecordId: string, until?: Date): Promise<boolean> {
   return setTagStatus(tagRecordId, 'snoozed', until);
+}
+
+/** Remet la fiche de tri à traiter (« Annuler »). */
+export function rouvrirTag(tagRecordId: string): Promise<boolean> {
+  return setTagStatus(tagRecordId, 'inbox');
 }
 
 /** Archive un tag. */

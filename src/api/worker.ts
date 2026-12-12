@@ -708,7 +708,7 @@ const RETRY_DELAYS = [3000, 8000];
  * compteur (événement `atlas:mail-modifie`). Une route nouvelle compte donc comme une écriture : au
  * pire, une relecture de plus, jamais une vue périmée.
  */
-const POST_SANS_ECRITURE = /^(atlas\/(ai\/|correspondant$|projets\/list$|projets\/extra$|tiers\/list$|tiers\/resolve$|contacts\/list$|contacts\/argo-profile$|contacts\/registre$|employes\/list$|templates\/list$|emails\/linked-|emails\/count$|folder-mapping\/get$|tags\/by-|reunion\/resoudre$|reunion\/reunion$)|agent\/(question|traduire|modeles\/remplir|lien-court|seance\/suggestions|parite\/rdv|parite\/tiers\/preparer|offre-fournisseur\/remerciement|piece-jointe-lourde)$|email\/(suggestions|quick-reply|auto-draft)$)/;
+const POST_SANS_ECRITURE = /^(atlas\/(ai\/|correspondant$|projets\/list$|projets\/extra$|tiers\/list$|tiers\/resolve$|contacts\/list$|contacts\/argo-profile$|contacts\/registre$|employes\/list$|templates\/list$|emails\/linked-|emails\/count$|folder-mapping\/get$|tags\/by-|reunion\/resoudre$|reunion\/reunion$)|agent\/(dossier-argo\/identifier|question|traduire|modeles\/remplir|lien-court|seance\/suggestions|parite\/rdv|parite\/tiers\/preparer|offre-fournisseur\/remerciement|piece-jointe-lourde)$|email\/(suggestions|quick-reply|auto-draft)$)/;
 
 export function estEcritureMail(method: string, path: string): boolean {
   return method !== 'GET' && !POST_SANS_ECRITURE.test(path.replace(/^\//, '').split('?')[0]);

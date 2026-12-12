@@ -19,6 +19,8 @@ export interface OptionsBoutonRegistre {
   /** Zone éditée : le libellé suit ce que la personne tape. */
   zone?: HTMLElement;
   classe?: string;
+  /** Libellé fixe (« Tu / vous ») ; absent : dit le registre obtenu. */
+  libelle?: string;
   /** Après une réécriture réussie (registre obtenu). */
   apres?: (vers: 'tu' | 'vous') => void;
 }
@@ -37,7 +39,9 @@ export function brancherBoutonRegistre(host: HTMLElement, o: OptionsBoutonRegist
     if (enCours) return;
     const r = registreDuTexte(o.lire());
     btn.hidden = !r;
-    btn.textContent = r === 'tu' ? 'Passer au vouvoiement' : 'Passer au tutoiement';
+    const vers = r === 'tu' ? 'Passer au vouvoiement' : 'Passer au tutoiement';
+    btn.textContent = o.libelle || vers;
+    btn.title = vers;
   };
   btn.addEventListener('click', async () => {
     const source = o.lire();

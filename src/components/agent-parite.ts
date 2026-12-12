@@ -122,7 +122,7 @@ export async function renderReclasser(host: HTMLElement, ctx: CtxDossiers): Prom
   }
   catch (e) { if (host.isConnected) host.innerHTML = erreur('Projet du mail indisponible', e); return; }
   if (!host.isConnected) return;
-  if (!actuel) { host.innerHTML = '<p class="agent-muted">Ce mail n\'est rattaché à aucun projet : utilise l\'onglet « Lier ».</p>'; return; }
+  if (!actuel) { host.innerHTML = '<p class="agent-muted">Ce mail n\'est rattaché à aucun projet.</p>'; return; }
   const de = actuel;
   host.innerHTML = `<div class="agent-carte"><div class="agent-carte-apercu">Rattaché à <strong>${escapeHtml(de.libelle)}</strong></div>
     <label class="agent-muted" for="rc-projet">Déplacer vers</label>

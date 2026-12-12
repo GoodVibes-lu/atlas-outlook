@@ -192,7 +192,7 @@ export const desabonner = (expediteur: string, opts: { archiver?: boolean; ignor
   workerRequest<{ ok: boolean; statut: string; mode?: string; archives?: number; actionIds?: string[]; brouillon?: { a: string; sujet: string; corps: string } | null; lien?: string; erreur?: string }>('POST', 'agent/assistant/desabonner', { expediteur, ...opts }, { timeoutMs: 60_000 });
 export const actionGroupe = (p: { action: 'archiver' | 'marquer-lu' | 'classer'; messageIds: string[]; dossierId?: string }) =>
   workerRequest<{ ok: boolean; faits: number; echecs: number; actionIds: string[]; lus: Array<{ messageId: string; graphId: string }> }>('POST', 'agent/assistant/groupe', p, { timeoutMs: 90_000 });
-export const annulerGroupe = (p: { actionIds: string[]; lus: Array<{ messageId: string; graphId: string }> }) =>
+export const annulerGroupe = (p: { actionIds: string[]; lus: Array<{ messageId: string; graphId: string }>; mailbox?: string }) =>
   workerRequest<{ ok: boolean; annules: number; echecs: number }>('POST', 'agent/assistant/groupe/annuler', p, { timeoutMs: 90_000 });
 export const poserRetour = (messageId: string, mailbox: string, condition: ConditionRetour) =>
   workerRequest<{ ok: boolean; libelle?: string; attente?: string; cible?: string; jusqua?: string }>('POST', 'agent/assistant/retour', { messageId, mailbox, condition }, { timeoutMs: 30_000 });
