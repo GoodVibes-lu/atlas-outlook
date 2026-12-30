@@ -39,6 +39,25 @@ export default defineConfig({
           outfile: resolve(dist, 'launch-event.js'),
           logLevel: 'error',
         });
+        // Signature sur Outlook iPhone / Android (19/12/2026) : complément séparé (manifest-signature-mobile.xml),
+        // une page qui charge un .js seul, aussi utilisé tel quel par Outlook classique Windows.
+        buildSync({
+          entryPoints: [resolve(__dirname, 'src/signature-mobile.ts')],
+          bundle: true,
+          format: 'iife',
+          platform: 'browser',
+          target: 'es2019',
+          minify: true,
+          outfile: resolve(dist, 'signature-mobile.js'),
+          logLevel: 'error',
+        });
+        copyFileSync(resolve(__dirname, 'signature-mobile.html'), resolve(dist, 'signature-mobile.html'));
+        copyFileSync(resolve(__dirname, 'manifest-signature-mobile.xml'), resolve(dist, 'manifest-signature-mobile.xml'));
+        // SSO des fichiers .js seuls (launch-event.js, signature-mobile.js) : Microsoft lit cette liste à la RACINE
+        // du domaine, https://goodvibes-lu.github.io/.well-known/microsoft-officeaddins-allowed.json. Copiée ici pour
+        // être reprise dans le dépôt de la racine du domaine (le site du complément vit sous /atlas-outlook/).
+        mkdirSync(resolve(dist, '.well-known'), { recursive: true });
+        copyFileSync(resolve(__dirname, 'well-known/microsoft-officeaddins-allowed.json'), resolve(dist, '.well-known/microsoft-officeaddins-allowed.json'));
         // Copy manifests
         copyFileSync(resolve(__dirname, 'manifest.xml'), resolve(dist, 'manifest.xml'));
         copyFileSync(resolve(__dirname, 'manifest.json'), resolve(dist, 'manifest.json'));
