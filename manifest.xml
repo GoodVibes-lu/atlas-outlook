@@ -33,7 +33,7 @@
            xsi:type="MailApp">
 
   <Id>4f0d857e-bcc2-4f63-bc08-322e21ec2acc</Id>
-  <Version>2.1.0</Version>
+  <Version>2.0.0</Version>
   <ProviderName>GOOD VIBES</ProviderName>
   <DefaultLocale>fr-FR</DefaultLocale>
   <DisplayName DefaultValue="ATLAS" />
@@ -343,52 +343,6 @@
                       <SourceLocation resid="taskpaneComposeUrl" />
                     </Action>
                   </Control>
-                  <!-- Signature d'une boîte partagée (good@, hello@floww…) : sans ou avec le nom de la personne qui
-                       écrit, pour CE message (utils/signature-office.ts › atlasSignatureMarque / atlasSignatureNom). -->
-                  <Control xsi:type="Menu" id="atlasSignatureMenu">
-                    <Label resid="signatureMenuLabel" />
-                    <Supertip>
-                      <Title resid="signatureMenuTitle" />
-                      <Description resid="signatureMenuDesc" />
-                    </Supertip>
-                    <Icon>
-                      <bt:Image size="16" resid="icon16" />
-                      <bt:Image size="32" resid="icon32" />
-                      <bt:Image size="80" resid="icon80" />
-                    </Icon>
-                    <Items>
-                      <Item id="atlasSignatureMarqueItem">
-                        <Label resid="signatureMarqueLabel" />
-                        <Supertip>
-                          <Title resid="signatureMarqueLabel" />
-                          <Description resid="signatureMarqueDesc" />
-                        </Supertip>
-                        <Icon>
-                          <bt:Image size="16" resid="icon16" />
-                          <bt:Image size="32" resid="icon32" />
-                          <bt:Image size="80" resid="icon80" />
-                        </Icon>
-                        <Action xsi:type="ExecuteFunction">
-                          <FunctionName>atlasSignatureMarque</FunctionName>
-                        </Action>
-                      </Item>
-                      <Item id="atlasSignatureNomItem">
-                        <Label resid="signatureNomLabel" />
-                        <Supertip>
-                          <Title resid="signatureNomLabel" />
-                          <Description resid="signatureNomDesc" />
-                        </Supertip>
-                        <Icon>
-                          <bt:Image size="16" resid="icon16" />
-                          <bt:Image size="32" resid="icon32" />
-                          <bt:Image size="80" resid="icon80" />
-                        </Icon>
-                        <Action xsi:type="ExecuteFunction">
-                          <FunctionName>atlasSignatureNom</FunctionName>
-                        </Action>
-                      </Item>
-                    </Items>
-                  </Control>
                 </Group>
               </OfficeTab>
             </ExtensionPoint>
@@ -404,14 +358,6 @@
             <ExtensionPoint xsi:type="LaunchEvent">
               <LaunchEvents>
                 <LaunchEvent Type="OnMessageSend" FunctionName="atlasOnMessageSend" SendMode="SoftBlock" />
-                <!-- Signature GOOD VIBES servie par ATLAS (prototype phase 1, 19/12/2026, remplace Exclaimer) :
-                     pose à l'ouverture d'un message ou d'une invitation, cache puis version à jour, jamais
-                     bloquant (utils/signature-office.ts). Mailbox 1.10 (setSignatureAsync). -->
-                <LaunchEvent Type="OnNewMessageCompose" FunctionName="atlasOnNewMessageCompose" />
-                <LaunchEvent Type="OnNewAppointmentOrganizer" FunctionName="atlasOnNewMessageCompose" />
-                <!-- Changement d'expéditeur après ouverture (Mailbox 1.13) : la signature de la nouvelle adresse. -->
-                <LaunchEvent Type="OnMessageFromChanged" FunctionName="atlasOnMessageFromChanged" />
-                <LaunchEvent Type="OnMessageRecipientsChanged" FunctionName="atlasOnMessageRecipientsChanged" />
               </LaunchEvents>
               <SourceLocation resid="commandsFileUrl" />
             </ExtensionPoint>
@@ -484,10 +430,6 @@
           <bt:String id="readBtnTitle" DefaultValue="Ouvrir le volet ATLAS" />
           <bt:String id="composeBtnLabel" DefaultValue="ATLAS" />
           <bt:String id="composeBtnTitle" DefaultValue="Rédiger avec ATLAS" />
-          <bt:String id="signatureMenuLabel" DefaultValue="Signature" />
-          <bt:String id="signatureMenuTitle" DefaultValue="Signature de la boîte partagée" />
-          <bt:String id="signatureMarqueLabel" DefaultValue="Marque seule" />
-          <bt:String id="signatureNomLabel" DefaultValue="Avec mon nom" />
           <bt:String id="reunionBtnLabel" DefaultValue="Proposer un point" />
           <bt:String id="ctxMenuLabel" DefaultValue="ATLAS" />
           <bt:String id="ctxMenuTitle" DefaultValue="Actions ATLAS" />
@@ -503,9 +445,6 @@
         </bt:ShortStrings>
         <bt:LongStrings>
           <bt:String id="readBtnDesc" DefaultValue="Ce qu'ARGO a préparé pour ce mail, à valider en un clic ; ta journée quand aucun mail n'est ouvert" />
-          <bt:String id="signatureMenuDesc" DefaultValue="Depuis good@ ou hello@floww : signer au nom de la boîte, ou avec ton nom et ta fonction, pour ce message." />
-          <bt:String id="signatureMarqueDesc" DefaultValue="La signature de la boîte, sans nom de personne, pour ce message." />
-          <bt:String id="signatureNomDesc" DefaultValue="La signature de la boîte avec ton nom, ta fonction et ton GSM, pour ce message." />
           <bt:String id="composeBtnDesc" DefaultValue="Dis l'essentiel, ARGO rédige ; modèles et contrôle avant l'envoi" />
           <bt:String id="reunionBtnDesc" DefaultValue="Proposer un point à l'ordre du jour de cette réunion (titre, durée, projet lié, pièce), ou confier le tien si tu es absent" />
           <bt:String id="ctxMenuDesc" DefaultValue="Lier, consulter ou créer un projet ATLAS depuis le menu contextuel" />

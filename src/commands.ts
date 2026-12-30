@@ -33,8 +33,6 @@ import { archiverMail, ficheDeTri, marquerTraite, reporterDemain, type MailCoura
 import { initRoamingStorage } from './api/roaming-storage';
 import { supportsMailbox } from './api/platform';
 import { gererOnMessageSend } from './utils/send-check-office';
-import { atlasSignatureMarque, atlasSignatureNom, gererOnMessageFromChanged, gererOnMessageRecipientsChanged, gererOnNewMessageCompose, setChargeurSignature } from './utils/signature-office';
-import { workerRequest } from './api/worker';
 import { enrichWithAtlas } from './components/send-check-panel';
 import { humanError } from './api/net';
 import { boiteDuMail, paramsMailCourant } from './api/vue-mail';
@@ -52,13 +50,6 @@ Office.onReady(async () => {
   (window as any).atlasReanalyzeCommand = atlasReanalyzeCommand;
   (window as any).atlasOnMessageSend = atlasOnMessageSend;
   (window as any).atlasTableauCommand = atlasTableauCommand;
-  // Signature GOOD VIBES servie par ATLAS (prototype phase 1, 19/12/2026) : utils/signature-office.ts.
-  setChargeurSignature((requete, delaiMs) => workerRequest('GET', requete, undefined, { timeoutMs: delaiMs }));
-  (window as any).atlasOnNewMessageCompose = gererOnNewMessageCompose;
-  (window as any).atlasOnMessageFromChanged = gererOnMessageFromChanged;
-  (window as any).atlasOnMessageRecipientsChanged = gererOnMessageRecipientsChanged;
-  (window as any).atlasSignatureMarque = atlasSignatureMarque;
-  (window as any).atlasSignatureNom = atlasSignatureNom;
   try {
     Office.actions.associate('atlasDoneCommand', atlasDoneCommand);
     Office.actions.associate('atlasSnoozeCommand', atlasSnoozeCommand);
@@ -66,11 +57,6 @@ Office.onReady(async () => {
     Office.actions.associate('atlasReanalyzeCommand', atlasReanalyzeCommand);
     Office.actions.associate('atlasOnMessageSend', atlasOnMessageSend);
     Office.actions.associate('atlasTableauCommand', atlasTableauCommand);
-    Office.actions.associate('atlasOnNewMessageCompose', gererOnNewMessageCompose);
-    Office.actions.associate('atlasOnMessageFromChanged', gererOnMessageFromChanged);
-    Office.actions.associate('atlasOnMessageRecipientsChanged', gererOnMessageRecipientsChanged);
-    Office.actions.associate('atlasSignatureMarque', atlasSignatureMarque);
-    Office.actions.associate('atlasSignatureNom', atlasSignatureNom);
   } catch (e) {
     console.warn('[ATLAS commands] Office.actions.associate not available:', e);
   }
