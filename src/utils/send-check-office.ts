@@ -129,9 +129,9 @@ export async function gererOnMessageSend(event: any, opts: ControleEnvoiOptions 
   const garde = setTimeout(() => terminer({ allowEvent: true }), (opts.budgetMs ?? BUDGET_ENVOI_MS) + 300);
   try {
     if (!supportsMailbox('1.12')) { terminer({ allowEvent: true }); return; }
-    // Signature effacée ou jamais posée : remise avant l'envoi (1,2 s au plus, jamais bloquant).
+    // Signature effacée ou jamais posée : remise avant l'envoi (3 s au plus, jamais bloquant).
     const debut = Date.now();
-    if (!opts.sansSignature) await assurerSignatureAvantEnvoi(1200);
+    if (!opts.sansSignature) await assurerSignatureAvantEnvoi(3000);
     // Le contrôle d'ATLAS garde le budget restant : la garde absolue ci-dessus reste la même.
     const problems = await controleAvantEnvoi({ ...opts, budgetMs: Math.max(1500, (opts.budgetMs ?? BUDGET_ENVOI_MS) - (Date.now() - debut)) });
     if (!problems || !problems.length) { terminer({ allowEvent: true }); return; }

@@ -300,10 +300,18 @@ export async function assurerSignatureAvantEnvoi(budgetMs = 1200): Promise<'pres
     const moi = String(profil.emailAddress || '').trim().toLowerCase();
     const [type, boite] = await Promise.all([typeDuMessage(item), boiteExpeditrice(item, moi)]);
     const partagee = !!boite && boite !== moi;
-    const lu = await lireCache(cleCache(boite || moi, type, partagee && varianteChoisie ? varianteChoisie : undefined));
+    const cle = cleCache(boite || moi, type, partagee && varianteChoisie ? varianteChoisie : undefined);
+    const lu = await lireCache(cle);
     const nom = partagee ? '' : String(profil.displayName || '');
-    const sig = lu && Date.now() - (lu.ts || 0) < AGE_MAX_CACHE_MS && (format === 'html' || lu.texte)
-      ? lu : { html: signatureSecours(nom), texte: signatureSecoursTexte(nom) };
+    let sig: { html: string; texte?: string } | null = lu && Date.now() - (lu.ts || 0) < AGE_MAX_CACHE_MS && (format === 'html' || lu.texte) ? lu : null;
+    // Pas de signature en cache (rédaction jamais signée) : la complète du worker plutôt que le secours, si elle arrive à temps.
+    if (!sig && chargeur) {
+      const q = new URLSearchParams({ type });
+      if (partagee) { q.set('boite', boite); if (varianteChoisie) q.set('variante', varianteChoisie); }
+      const r = await chargeur(`signature?${q.toString()}`, Math.min(2500, reste())).catch(() => null);
+      if (r?.html) { sig = r; await ecrireCache(cle, { html: r.html, texte: r.texte, version: r.version, ts: Date.now() }); }
+    }
+    sig ??= { html: signatureSecours(nom), texte: signatureSecoursTexte(nom) };
     if (format === 'html') {
       const fil = debutDuFil(corps, { prudent: true });
       if (estSignatureAtlas(fil >= 0 ? corps.slice(0, fil) : corps)) { await marquerEntete(item); return 'presente'; }
