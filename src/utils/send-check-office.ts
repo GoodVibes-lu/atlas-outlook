@@ -10,6 +10,7 @@
  */
 import { checkAvantEnvoi, decisionEnvoi, type SendCheckInput, type SendCheckProblem, type SendCheckRecipient } from './send-check';
 import { supportsMailbox } from '../api/platform';
+import { assurerSignatureAvantEnvoi } from './signature-office';
 
 export function getAsyncValue<T>(getter: ((cb: (r: Office.AsyncResult<T>) => void) => void) | undefined, fallback: T): Promise<T> {
   return new Promise((resolve) => {
@@ -63,6 +64,8 @@ export interface ControleEnvoiOptions {
   /** Complète l'entrée avec les données ATLAS (réseau) ; ignoré au-delà du budget ou en cas d'erreur. */
   enrichir?: (input: ComposeItemInput) => Promise<SendCheckInput>;
   budgetMs?: number;
+  /** Essais : ne pas vérifier la signature (signature-office.ts, assurerSignatureAvantEnvoi). */
+  sansSignature?: boolean;
 }
 
 /**
@@ -126,7 +129,11 @@ export async function gererOnMessageSend(event: any, opts: ControleEnvoiOptions 
   const garde = setTimeout(() => terminer({ allowEvent: true }), (opts.budgetMs ?? BUDGET_ENVOI_MS) + 300);
   try {
     if (!supportsMailbox('1.12')) { terminer({ allowEvent: true }); return; }
-    const problems = await controleAvantEnvoi(opts);
+    // Signature effacée ou jamais posée : remise avant l'envoi (1,2 s au plus, jamais bloquant).
+    const debut = Date.now();
+    if (!opts.sansSignature) await assurerSignatureAvantEnvoi(1200);
+    // Le contrôle d'ATLAS garde le budget restant : la garde absolue ci-dessus reste la même.
+    const problems = await controleAvantEnvoi({ ...opts, budgetMs: Math.max(1500, (opts.budgetMs ?? BUDGET_ENVOI_MS) - (Date.now() - debut)) });
     if (!problems || !problems.length) { terminer({ allowEvent: true }); return; }
     const d = decisionEnvoi(problems, supportsMailbox('1.14'));
     if (d.allowEvent) { avertirApresCoup(d.message); terminer({ allowEvent: true }); return; }

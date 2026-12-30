@@ -1,0 +1,133 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  ATLAS Signature · complément SÉPARÉ, signature GOOD VIBES sur Outlook iPhone et Android (19/12/2026).
+
+  Pourquoi un second complément : le complément ATLAS (manifest.xml) exige Mailbox 1.12 pour Smart Alerts ;
+  Outlook mobile s'arrête à 1.5 et ne le charge donc pas du tout. Microsoft demande, pour le mobile, un
+  manifeste « add-in only » (XML) ; le manifeste unifié (JSON) n'y est pas pris en charge.
+  Source : learn.microsoft.com/office/dev/add-ins/outlook/mobile-event-based (lu le 19/12/2026).
+
+  Événements : OnNewMessageCompose (nouveau, réponse, transfert ; Android et iOS 4.2352.0+) et
+  OnMessageFromChanged (4.2502.0+). Pas de rédaction d'un brouillon existant.
+  Sur ordinateur, l'événement est déclaré comme dans l'exemple de Microsoft, mais signature-mobile.js s'arrête
+  aussitôt : c'est le complément ATLAS qui signe, jamais deux fois.
+
+  Déploiement : centre d'administration Microsoft 365 › Applications intégrées › « Complément Office avec un
+  manifeste XML », pour toute l'équipe (un complément à événements ne marche que déployé par l'administrateur).
+  Jeton : même application Entra que le complément ATLAS (WebApplicationInfo), SSO sans fenêtre ; s'il est
+  refusé, la signature en cache ou de secours est posée quand même.
+-->
+<OfficeApp xmlns="http://schemas.microsoft.com/office/appforoffice/1.1"
+           xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+           xmlns:bt="http://schemas.microsoft.com/office/officeappbasictypes/1.0"
+           xmlns:mailappor="http://schemas.microsoft.com/office/mailappversionoverrides/1.0"
+           xsi:type="MailApp">
+
+  <Id>910a889a-f557-4b59-ad63-ab6f194ba653</Id>
+  <Version>1.0.0</Version>
+  <ProviderName>GOOD VIBES</ProviderName>
+  <DefaultLocale>fr-FR</DefaultLocale>
+  <DisplayName DefaultValue="ATLAS Signature" />
+  <Description DefaultValue="Signature GOOD VIBES posée automatiquement dans Outlook sur iPhone et Android." />
+  <IconUrl DefaultValue="https://goodvibes-lu.github.io/atlas-outlook/assets/icon-64.png" />
+  <HighResolutionIconUrl DefaultValue="https://goodvibes-lu.github.io/atlas-outlook/assets/icon-128.png" />
+  <SupportUrl DefaultValue="https://vibes.lu" />
+
+  <AppDomains>
+    <AppDomain>https://goodvibes-lu.github.io</AppDomain>
+    <AppDomain>https://worker.vibes.lu</AppDomain>
+  </AppDomains>
+
+  <Hosts>
+    <Host Name="Mailbox" />
+  </Hosts>
+
+  <Requirements>
+    <Sets>
+      <Set Name="Mailbox" MinVersion="1.5" />
+    </Sets>
+  </Requirements>
+
+  <FormSettings>
+    <Form xsi:type="ItemEdit">
+      <DesktopSettings>
+        <SourceLocation DefaultValue="https://goodvibes-lu.github.io/atlas-outlook/signature-mobile.html" />
+      </DesktopSettings>
+    </Form>
+  </FormSettings>
+
+  <Permissions>ReadWriteItem</Permissions>
+  <Rule xsi:type="RuleCollection" Mode="Or">
+    <Rule xsi:type="ItemIs" ItemType="Message" FormType="Edit" />
+  </Rule>
+
+  <DisableEntityHighlighting>true</DisableEntityHighlighting>
+
+  <VersionOverrides xmlns="http://schemas.microsoft.com/office/mailappversionoverrides" xsi:type="VersionOverridesV1_0">
+    <VersionOverrides xmlns="http://schemas.microsoft.com/office/mailappversionoverrides/1.1" xsi:type="VersionOverridesV1_1">
+
+      <!-- 1.5 : le plafond d'Outlook mobile (les API de signature y sont ouvertes aux événements). -->
+      <Requirements>
+        <bt:Sets DefaultMinVersion="1.5">
+          <bt:Set Name="Mailbox" />
+        </bt:Sets>
+      </Requirements>
+
+      <Hosts>
+        <Host xsi:type="MailHost">
+          <Runtimes>
+            <!-- Page (WebView mobile, navigateur) ; fichier .js seul pour Outlook classique Windows. -->
+            <Runtime resid="signatureRuntimeUrl">
+              <Override type="javascript" resid="signatureJsUrl" />
+            </Runtime>
+          </Runtimes>
+
+          <DesktopFormFactor>
+            <FunctionFile resid="signatureRuntimeUrl" />
+            <ExtensionPoint xsi:type="LaunchEvent">
+              <LaunchEvents>
+                <LaunchEvent Type="OnNewMessageCompose" FunctionName="atlasSignatureMobile" />
+                <LaunchEvent Type="OnMessageFromChanged" FunctionName="atlasSignatureMobileExpediteur" />
+              </LaunchEvents>
+              <SourceLocation resid="signatureRuntimeUrl" />
+            </ExtensionPoint>
+          </DesktopFormFactor>
+
+          <MobileFormFactor>
+            <FunctionFile resid="signatureRuntimeUrl" />
+            <ExtensionPoint xsi:type="LaunchEvent">
+              <LaunchEvents>
+                <LaunchEvent Type="OnNewMessageCompose" FunctionName="atlasSignatureMobile" />
+                <LaunchEvent Type="OnMessageFromChanged" FunctionName="atlasSignatureMobileExpediteur" />
+              </LaunchEvents>
+              <SourceLocation resid="signatureRuntimeUrl" />
+            </ExtensionPoint>
+          </MobileFormFactor>
+        </Host>
+      </Hosts>
+
+      <Resources>
+        <bt:Images>
+          <bt:Image id="icon16" DefaultValue="https://goodvibes-lu.github.io/atlas-outlook/assets/icon-16.png" />
+          <bt:Image id="icon32" DefaultValue="https://goodvibes-lu.github.io/atlas-outlook/assets/icon-32.png" />
+          <bt:Image id="icon80" DefaultValue="https://goodvibes-lu.github.io/atlas-outlook/assets/icon-80.png" />
+        </bt:Images>
+        <bt:Urls>
+          <bt:Url id="signatureRuntimeUrl" DefaultValue="https://goodvibes-lu.github.io/atlas-outlook/signature-mobile.html" />
+          <bt:Url id="signatureJsUrl" DefaultValue="https://goodvibes-lu.github.io/atlas-outlook/signature-mobile.js" />
+        </bt:Urls>
+      </Resources>
+
+      <WebApplicationInfo>
+        <Id>fc36080c-dcf7-4784-a5f8-7fa994799371</Id>
+        <Resource>api://goodvibes-lu.github.io/fc36080c-dcf7-4784-a5f8-7fa994799371</Resource>
+        <Scopes>
+          <Scope>openid</Scope>
+          <Scope>profile</Scope>
+          <Scope>email</Scope>
+          <Scope>User.Read</Scope>
+        </Scopes>
+      </WebApplicationInfo>
+    </VersionOverrides>
+  </VersionOverrides>
+</OfficeApp>
