@@ -33,7 +33,7 @@
            xsi:type="MailApp">
 
   <Id>4f0d857e-bcc2-4f63-bc08-322e21ec2acc</Id>
-  <Version>2.1.0</Version>
+  <Version>2.2.0</Version>
   <ProviderName>GOOD VIBES</ProviderName>
   <DefaultLocale>fr-FR</DefaultLocale>
   <DisplayName DefaultValue="ATLAS" />
@@ -98,6 +98,9 @@
             </Runtime>
           </Runtimes>
           <DesktopFormFactor>
+            <!-- Boîtes partagées et délégation (Mailbox 1.8) : sans cette ligne, Outlook désactive le complément
+                 quand l'expéditeur est good@ ou hello@floww, et la signature ATLAS n'est pas posée (31/12/2026). -->
+            <SupportsSharedFolders>true</SupportsSharedFolders>
 
             <!-- ── FunctionFile : page invisible qui charge commands.js pour exécuter
                  les ExecuteFunction (Traité / Reporter / Archiver) sans ouvrir de pane. ── -->
