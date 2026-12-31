@@ -212,7 +212,9 @@ async function poserSignature(variante: VarianteBoite | null, actif: () => boole
 
   // 2. À jour, si le worker répond à temps.
   const q = new URLSearchParams({ type });
-  if (partagee) { q.set('boite', boite); if (variante) q.set('variante', variante); }
+  // Toujours l'adresse d'envoi : sur un téléphone où good@ est un compte à part, userProfile EST good@ (partagee
+  // faux) alors que le jeton est celui de la personne ; le worker tranche (boîte connue ou la personne elle-même).
+  if (boite) { q.set('boite', boite); if (partagee && variante) q.set('variante', variante); }
   if (dest.length) q.set('dest', dest.join(','));
   if (!chargeur) return { partagee };
   try {
@@ -251,7 +253,7 @@ export async function gererOnMessageRecipientsChanged(event: any): Promise<void>
     const deja = posees.get(item);
     if (deja && deja.dest === dest.join(',')) return;
     const q = new URLSearchParams({ type });
-    if (boite && boite !== moiAdr) { q.set('boite', boite); if (varianteChoisie) q.set('variante', varianteChoisie); }
+    if (boite) { q.set('boite', boite); if (boite !== moiAdr && varianteChoisie) q.set('variante', varianteChoisie); }
     if (dest.length) q.set('dest', dest.join(','));
     const r = await chargeur(`signature?${q.toString()}`, DELAI_WORKER_MS);
     const actif = () => !fini && generation === moi;
@@ -307,7 +309,7 @@ export async function assurerSignatureAvantEnvoi(budgetMs = 1200): Promise<'pres
     // Pas de signature en cache (rédaction jamais signée) : la complète du worker plutôt que le secours, si elle arrive à temps.
     if (!sig && chargeur) {
       const q = new URLSearchParams({ type });
-      if (partagee) { q.set('boite', boite); if (varianteChoisie) q.set('variante', varianteChoisie); }
+      if (boite) { q.set('boite', boite); if (partagee && varianteChoisie) q.set('variante', varianteChoisie); }
       const r = await chargeur(`signature?${q.toString()}`, Math.min(2500, reste())).catch(() => null);
       if (r?.html) { sig = r; await ecrireCache(cle, { html: r.html, texte: r.texte, version: r.version, ts: Date.now() }); }
     }
