@@ -24,7 +24,7 @@
            xsi:type="MailApp">
 
   <Id>910a889a-f557-4b59-ad63-ab6f194ba653</Id>
-  <Version>1.0.0</Version>
+  <Version>1.1.0</Version>
   <ProviderName>GOOD VIBES</ProviderName>
   <DefaultLocale>fr-FR</DefaultLocale>
   <DisplayName DefaultValue="ATLAS Signature" />
@@ -88,6 +88,7 @@
               <LaunchEvents>
                 <LaunchEvent Type="OnNewMessageCompose" FunctionName="atlasSignatureMobile" />
                 <LaunchEvent Type="OnMessageFromChanged" FunctionName="atlasSignatureMobileExpediteur" />
+                <LaunchEvent Type="OnMessageRecipientsChanged" FunctionName="atlasSignatureMobileDestinataires" />
               </LaunchEvents>
               <SourceLocation resid="signatureRuntimeUrl" />
             </ExtensionPoint>
@@ -99,6 +100,7 @@
               <LaunchEvents>
                 <LaunchEvent Type="OnNewMessageCompose" FunctionName="atlasSignatureMobile" />
                 <LaunchEvent Type="OnMessageFromChanged" FunctionName="atlasSignatureMobileExpediteur" />
+                <LaunchEvent Type="OnMessageRecipientsChanged" FunctionName="atlasSignatureMobileDestinataires" />
               </LaunchEvents>
               <SourceLocation resid="signatureRuntimeUrl" />
             </ExtensionPoint>

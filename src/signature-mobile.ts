@@ -5,13 +5,14 @@
  * qu'Outlook mobile n'a pas, et il n'y est donc jamais chargé. Ce complément léger ne demande que Mailbox 1.5
  * et ne fait qu'une chose : poser la signature à l'ouverture d'un message (OnNewMessageCompose : nouveau,
  * réponse, transfert ; Android et iOS 4.2352.0 et plus) et au changement d'expéditeur (OnMessageFromChanged,
- * 4.2502.0 et plus). Même logique que sur ordinateur (utils/signature-office.ts) : cache, sinon secours, puis
+ * 4.2502.0 et plus) et des destinataires (OnMessageRecipientsChanged, 4.2425.0 et plus : campagne ciblée,
+ * mail interne). Même logique que sur ordinateur (utils/signature-office.ts) : cache, sinon secours, puis
  * version à jour du worker ; jamais bloquant.
  *
  * Sur ordinateur, le même manifeste déclare aussi l'événement (comme l'exemple de Microsoft) mais ce fichier
  * s'arrête aussitôt : c'est le complément ATLAS qui signe là, jamais deux fois.
  */
-import { gererOnMessageFromChanged, gererOnNewMessageCompose, setChargeurSignature, type ReponseWorker } from './utils/signature-office';
+import { gererOnMessageFromChanged, gererOnMessageRecipientsChanged, gererOnNewMessageCompose, setChargeurSignature, type ReponseWorker } from './utils/signature-office';
 
 const WORKER_PLUGIN = 'https://worker.vibes.lu/api/plugin/';
 
@@ -34,7 +35,7 @@ setChargeurSignature(async (requete, delaiMs) => {
     const r = await fetch(WORKER_PLUGIN + requete, { headers: { Authorization: `Bearer ${jeton}` }, signal: ctrl?.signal });
     return r.ok ? (await r.json()) as ReponseWorker : null;
   } finally { clearTimeout(t); }
-});
+}, { workerMs: 12_000, budgetMs: 20_000 }); // 1,5 s ne suffisait pas : le téléphone gardait la signature de la veille (01/01/2027)
 
 const terminerSeul = (event: any) => { try { event?.completed?.(); } catch { /* déjà terminé */ } };
 
@@ -48,13 +49,20 @@ export function atlasSignatureMobileExpediteur(event: any): Promise<void> | void
   return gererOnMessageFromChanged(event);
 }
 
+export function atlasSignatureMobileDestinataires(event: any): Promise<void> | void {
+  if (!surMobile()) return terminerSeul(event);
+  return gererOnMessageRecipientsChanged(event);
+}
+
 (globalThis as any).atlasSignatureMobile = atlasSignatureMobile;
+(globalThis as any).atlasSignatureMobileDestinataires = atlasSignatureMobileDestinataires;
 (globalThis as any).atlasSignatureMobileExpediteur = atlasSignatureMobileExpediteur;
 try {
   const Office = (globalThis as any).Office;
   const associer = () => {
     Office.actions.associate('atlasSignatureMobile', atlasSignatureMobile);
     Office.actions.associate('atlasSignatureMobileExpediteur', atlasSignatureMobileExpediteur);
+    Office.actions.associate('atlasSignatureMobileDestinataires', atlasSignatureMobileDestinataires);
   };
   if (Office?.actions?.associate) associer();
   else Office?.onReady?.(() => { try { associer(); } catch { /* rien à faire */ } });

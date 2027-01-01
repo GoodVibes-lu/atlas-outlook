@@ -33,12 +33,16 @@ export interface ReponseWorker { html: string; texte?: string; version: string; 
 export type ChargeurSignature = (requete: string, delaiMs: number) => Promise<ReponseWorker | null>;
 
 let chargeur: ChargeurSignature | null = null;
-export function setChargeurSignature(c: ChargeurSignature | null): void { chargeur = c; }
+/** `delais` : le téléphone attend plus longtemps (60 s permises par Outlook mobile, la signature en cache est déjà posée). */
+export function setChargeurSignature(c: ChargeurSignature | null, delais?: { workerMs: number; budgetMs: number }): void {
+  chargeur = c;
+  if (delais) { DELAI_WORKER_MS = delais.workerMs; BUDGET_MS = delais.budgetMs; }
+}
 
-const BUDGET_MS = 4000;
+let BUDGET_MS = 4000;
 /** Au-delà, une signature en cache n'est plus resservie hors ligne (personne partie, boîte retirée…) : secours. */
 const AGE_MAX_CACHE_MS = 7 * 86_400_000;
-const DELAI_WORKER_MS = 1500;
+let DELAI_WORKER_MS = 1500;
 const PREFIXE_CACHE = 'atlas-signature:v1:';
 
 // ── Stockage : OfficeRuntime.storage (partagé entre runtimes, seul disponible en JS pur sous Windows), sinon localStorage.
@@ -234,7 +238,7 @@ async function poserSignature(variante: VarianteBoite | null, actif: () => boole
 const posees = new WeakMap<object, { version?: string; dest: string }>();
 
 /**
- * OnMessageRecipientsChanged (Mailbox 1.8, ordinateur) : un destinataire ajouté ou retiré peut changer la
+ * OnMessageRecipientsChanged (Mailbox 1.8 ; téléphone 4.2425 et plus) : un destinataire ajouté ou retiré peut changer la
  * signature (client : son projet ; fournisseur : sans bandeau ; campagne ciblée). Seulement si le worker répond,
  * jamais de secours ici : la signature déjà posée reste au moindre souci. Ne lève jamais.
  */
